@@ -110,6 +110,12 @@ function formatAuthError(err) {
   if (code === "auth/invalid-api-key" || code === "auth/api-key-not-valid.-please-pass-a-valid-api-key.") {
     return "Invalid or restricted Firebase Web API Key. Click 'Firebase Config' and paste an unrestricted Web App apiKey (starts with AIza...) from Firebase Console -> Project Settings -> Your Apps (Web </>). Note: Android-only keys from google-services.json are rejected by browsers.";
   }
+  if (code === "auth/permission-denied-on-the-service.") {
+    return "This API key is blocked from Identity Toolkit API. In Google Cloud Console (project gen-lang-client-0558514707) -> APIs & Services -> Credentials, click your Web API key and either set API restrictions to 'Don't restrict key' or add 'Identity Toolkit API' & 'Token Service API' (or create a fresh Web API Key).";
+  }
+  if (code.startsWith("auth/requests-from-referer-")) {
+    return `HTTP referrer blocked for ${host}. Add "https://${host}/*" under Website restrictions for your Web API Key in Google Cloud Console -> Credentials.`;
+  }
   if (code === "auth/popup-blocked") {
     return "Popup blocked by browser. Redirecting to Google Sign-In...";
   }

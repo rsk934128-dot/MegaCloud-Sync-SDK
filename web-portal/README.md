@@ -11,6 +11,7 @@
 1. [Firebase Console](https://console.firebase.google.com/)-এ `gen-lang-client-0558514707` প্রজেক্ট ওপেন করুন।
 2. **Authentication → Settings → Authorized domains**-এ গিয়ে `megacloud-sync-sdk.vercel.app` যোগ করুন।
 3. **Project Settings → General → Your Apps → Add App (Web `</>`)** এ ক্লিক করে একটি **Web App** তৈরি করুন এবং সেখানে দেখানো Web `firebaseConfig`-এর `apiKey` (যা `AIza...` দিয়ে শুরু হয়) ও `appId` ওয়েবসাইটের **Firebase Config** বাটনে ক্লিক করে পেস্ট করুন। *(নোট: `google-services.json`-এর Android কী ব্রাউজারে কাজ না-ও করতে পারে যদি তা Android অ্যাপে সীমাবদ্ধ থাকে।)*
+4. যদি লগইনে `auth/permission-denied-on-the-service.` আসে, তাহলে [Google Cloud Console → APIs & Services → Credentials](https://console.cloud.google.com/apis/credentials?project=gen-lang-client-0558514707)-এ গিয়ে আপনার Web API Key-তে **Identity Toolkit API** ও **Token Service API** অনুমতি দিন (অথবা API restrictions-এ **Don't restrict key** নির্বাচন করুন)।
 
 ## ৩. PWABuilder দিয়ে প্যাকেজ তৈরি
 1. সাইটটি Vercel-এ লাইভ হওয়ার পর [pwabuilder.com](https://www.pwabuilder.com/)-এ যান।
