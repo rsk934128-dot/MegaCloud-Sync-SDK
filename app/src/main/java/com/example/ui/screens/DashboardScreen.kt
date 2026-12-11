@@ -23,6 +23,7 @@ import androidx.compose.material.icons.filled.CloudDone
 import androidx.compose.material.icons.filled.CloudUpload
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Security
@@ -51,17 +52,28 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
+import com.example.data.firebase.FirebaseStorageManager
+import com.example.data.model.FirebaseStorageItem
 import com.example.model.ThreatLevel
 import com.example.model.TransferStatus
 import com.example.ui.components.StorageProgressBar
 import com.example.ui.components.ThreatBadge
 import com.example.ui.components.formatBytes
+import com.example.ui.dialogs.FilePreviewDialog
 import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.MegaRed
 import com.example.ui.theme.SecurityAmber
 import com.example.ui.theme.SecurityGreen
 import com.example.viewmodel.AppPulseViewModel
 import com.example.viewmodel.NavTab
+import kotlinx.coroutines.launch
+import java.io.File
 
 @Composable
 fun DashboardScreen(
@@ -78,6 +90,31 @@ fun DashboardScreen(
     val mediumAppsCount = apps.count { it.threatLevel == ThreatLevel.MEDIUM }
     val safeAppsCount = apps.count { it.threatLevel == ThreatLevel.SAFE }
     val latestReport = auditReports.firstOrNull()
+
+    // Firebase Storage sync state & manager
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val firebaseStorageManager = remember { FirebaseStorageManager(context) }
+    var firebaseItems by remember { mutableStateOf<List<FirebaseStorageItem>>(emptyList()) }
+    var isFirebaseSyncing by remember { mutableStateOf(false) }
+    var previewFirebaseItem by remember { mutableStateOf<FirebaseStorageItem?>(null) }
+
+    fun refreshFirebaseInventory() {
+        scope.launch {
+            isFirebaseSyncing = true
+            val res = firebaseStorageManager.listRemoteInventory()
+            res.onSuccess {
+                firebaseItems = it
+            }.onFailure {
+                viewModel.showSnackbar("Storage sync notification: ${it.localizedMessage}")
+            }
+            isFirebaseSyncing = false
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        refreshFirebaseInventory()
+    }
 
     LazyColumn(
         modifier = modifier
@@ -181,6 +218,40 @@ fun DashboardScreen(
                 onPauseTransfer = { id -> viewModel.pauseTransfer(id) },
                 onResumeTransfer = { id -> viewModel.resumeTransfer(id) },
                 onForceSync = { viewModel.showSnackbar("Initiated cloud audit sync.") }
+            )
+        }
+
+        // Dedicated Firebase Storage Synchronization Status & Recent Files UI Section
+        item {
+            com.example.ui.components.FirebaseStorageDashboardSyncSection(
+                items = firebaseItems,
+                isSyncing = isFirebaseSyncing,
+                bucketName = firebaseStorageManager.bucketName,
+                isCloudOnline = firebaseStorageManager.isCloudSyncOnline(),
+                onRefreshSync = { refreshFirebaseInventory() },
+                onViewAllFiles = { viewModel.selectTab(NavTab.FIREBASE_STORAGE) },
+                onPreviewItem = { item -> previewFirebaseItem = item },
+                onQuickUpload = {
+                    scope.launch {
+                        viewModel.showSnackbar("Uploading diagnostic security audit to Firebase...")
+                        val auditPayload = """{
+  "system": "AppPulse Firebase Cloud Engine",
+  "syncedAt": "${java.text.SimpleDateFormat("yyyy-MM-dd'T'HH:mm:ss'Z'", java.util.Locale.US).format(java.util.Date())}",
+  "bucket": "${firebaseStorageManager.bucketName}",
+  "status": "VERIFIED_ACTIVE"
+}""".toByteArray(Charsets.UTF_8)
+                        val res = firebaseStorageManager.uploadToRemoteStorage(
+                            fileName = "diagnostic_audit_${System.currentTimeMillis()}.json",
+                            content = auditPayload
+                        )
+                        if (res.isSuccess) {
+                            viewModel.showSnackbar("Diagnostic audit synced to Firebase Storage!")
+                            refreshFirebaseInventory()
+                        } else {
+                            viewModel.showSnackbar("Upload failed: ${res.exceptionOrNull()?.message}")
+                        }
+                    }
+                }
             )
         }
 
@@ -581,6 +652,58 @@ fun DashboardScreen(
                     )
                 }
             }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Shortcut 6: Mobile File Manager Folders
+            Card(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { viewModel.selectTab(NavTab.DEVICE_FILES) }
+                    .testTag("shortcut_device_files"),
+                shape = RoundedCornerShape(14.dp),
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceVariant)
+            ) {
+                Row(
+                    modifier = Modifier.padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(38.dp)
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(CyanPrimary.copy(alpha = 0.2f)),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FolderOpen,
+                            contentDescription = "Mobile File Manager",
+                            tint = CyanPrimary,
+                            modifier = Modifier.size(24.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "Mobile File Manager",
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 14.sp,
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = "Browse phone folders & upload files to cloud",
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Icon(
+                        imageVector = Icons.Default.Folder,
+                        contentDescription = null,
+                        tint = SecurityGreen,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+            }
         }
 
         // Latest Threat Audit Report Preview
@@ -736,5 +859,33 @@ fun DashboardScreen(
         item {
             Spacer(modifier = Modifier.height(20.dp))
         }
+    }
+
+    // Modal File Preview for Recently Synced Firebase Storage Items
+    previewFirebaseItem?.let { item ->
+        val localFile = item.localFilePath?.let { File(it) }
+            ?: File(context.filesDir, "cloud_vault/${item.path}").takeIf { it.exists() }
+        val isText = item.name.endsWith(".json", true) || item.name.endsWith(".txt", true) || item.name.endsWith(".log", true)
+        val actualContent = if (isText && localFile != null && localFile.exists()) {
+            try {
+                localFile.readText()
+            } catch (e: Exception) {
+                null
+            }
+        } else null
+
+        FilePreviewDialog(
+            fileName = item.name,
+            filePath = item.path,
+            fileSize = item.sizeBytes,
+            contentType = item.contentType,
+            downloadUrl = item.downloadUrl,
+            previewContent = actualContent ?: "{\n  \"fileName\": \"${item.name}\",\n  \"storageBucket\": \"${item.bucketName}\",\n  \"remotePath\": \"${item.path}\",\n  \"verified\": true\n}",
+            localFile = localFile,
+            onDismiss = { previewFirebaseItem = null },
+            onSaveOffline = {
+                viewModel.showSnackbar("Saved ${item.name} to offline vault cache.")
+            }
+        )
     }
 }

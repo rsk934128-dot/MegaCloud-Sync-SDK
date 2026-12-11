@@ -26,7 +26,9 @@ enum class NavTab(val title: String) {
     DASHBOARD("Dashboard"),
     CLOUD_DRIVE("MEGA Drive"),
     FIREBASE_STORAGE("Firebase Bucket"),
+    DEVICE_FILES("Phone Files"),
     APK_AUDIT("Security Audit"),
+    GEMINI_AI("Gemini AI"),
     TRANSFERS("Transfers"),
     SETTINGS("Settings")
 }
@@ -42,6 +44,8 @@ class AppPulseViewModel(application: Application) : AndroidViewModel(application
     val cloudAccount: StateFlow<CloudAccount> = repository.cloudAccount
     val settings: StateFlow<CloudSyncSettings> = repository.settings
     val transfers: StateFlow<List<TransferItem>> = repository.transfers
+    val syncedDeviceFiles: StateFlow<List<com.example.data.model.FirestoreDeviceFile>> = repository.syncedDeviceFiles
+    val isWebSyncing = MutableStateFlow(false)
 
     // Firebase Auth user session
     val currentUser = MutableStateFlow<com.google.firebase.auth.FirebaseUser?>(
@@ -73,6 +77,95 @@ class AppPulseViewModel(application: Application) : AndroidViewModel(application
     val showAccountDialog = MutableStateFlow(false)
     val showReportDetail = MutableStateFlow<ThreatAuditReport?>(null)
     val snackbarMessage = MutableStateFlow<String?>(null)
+
+    // Gemini AI Logic Integration
+    private val geminiManager = com.example.ai.GeminiAiManager()
+
+    sealed interface AiUiState {
+        data object Idle : AiUiState
+        data object Loading : AiUiState
+        data class Streaming(val text: String) : AiUiState
+        data class Success(val text: String) : AiUiState
+        data class StructuredAuditSuccess(val result: com.example.ai.AiSecurityAuditResult) : AiUiState
+        data class Error(val message: String) : AiUiState
+    }
+
+    val aiUiState = MutableStateFlow<AiUiState>(AiUiState.Idle)
+    val aiSelectedApp = MutableStateFlow<AppAuditItem?>(null)
+
+    fun askGemini(prompt: String) {
+        if (prompt.isBlank()) return
+        viewModelScope.launch {
+            aiUiState.value = AiUiState.Loading
+            val accumulated = StringBuilder()
+            try {
+                geminiManager.streamAskGemini(prompt).collect { chunk ->
+                    accumulated.append(chunk)
+                    aiUiState.value = AiUiState.Streaming(accumulated.toString())
+                }
+                if (accumulated.isNotBlank()) {
+                    aiUiState.value = AiUiState.Success(accumulated.toString())
+                } else {
+                    aiUiState.value = AiUiState.Error("Gemini returned an empty response.")
+                }
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                aiUiState.value = AiUiState.Error("Gemini request timed out after 60 seconds.")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("AppPulseViewModel", "Gemini stream error", e)
+                aiUiState.value = AiUiState.Error(e.localizedMessage ?: "Failed to generate AI response.")
+            }
+        }
+    }
+
+    fun auditAppWithGemini(app: AppAuditItem) {
+        viewModelScope.launch {
+            aiUiState.value = AiUiState.Loading
+            aiSelectedApp.value = app
+            try {
+                val result = geminiManager.auditAppWithGemini(app)
+                aiUiState.value = AiUiState.StructuredAuditSuccess(result)
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                aiUiState.value = AiUiState.Error("Security audit timed out after 60 seconds.")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("AppPulseViewModel", "Gemini audit error", e)
+                aiUiState.value = AiUiState.Error(e.localizedMessage ?: "Failed to audit application.")
+            }
+        }
+    }
+
+    fun auditSystemPosture() {
+        viewModelScope.launch {
+            aiUiState.value = AiUiState.Loading
+            try {
+                val apps = repository.installedApps.value
+                val criticalCount = apps.count { it.threatScore >= 45 }
+                val highRisk = apps.filter { it.threatScore >= 45 }.map { it.appName }
+                val reportsCount = repository.auditReports.value.size
+                val summary = geminiManager.generateSystemAuditSummary(
+                    totalApps = apps.size,
+                    criticalCount = criticalCount,
+                    highRiskAppNames = highRisk,
+                    reportsCount = reportsCount
+                )
+                aiUiState.value = AiUiState.Success(summary)
+            } catch (e: kotlinx.coroutines.TimeoutCancellationException) {
+                aiUiState.value = AiUiState.Error("System posture audit timed out.")
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                android.util.Log.e("AppPulseViewModel", "System posture error", e)
+                aiUiState.value = AiUiState.Error(e.localizedMessage ?: "Failed to analyze system posture.")
+            }
+        }
+    }
+
+    fun resetAiState() {
+        aiUiState.value = AiUiState.Idle
+    }
 
     fun setAccentColor(option: com.example.ui.theme.AccentColorOption) {
         selectedAccentOption.value = option
@@ -254,6 +347,50 @@ class AppPulseViewModel(application: Application) : AndroidViewModel(application
         showSnackbar("Sync preferences saved.")
     }
 
+    fun syncDeviceFolderToWeb(
+        folderName: String,
+        items: List<com.example.manager.DeviceFileItem>,
+        silent: Boolean = false
+    ) {
+        if (currentUser.value == null) {
+            if (!silent) {
+                showSnackbar("Sign in with Google or Email to sync files to Web Dashboard.")
+            }
+            return
+        }
+        viewModelScope.launch {
+            isWebSyncing.value = true
+            val res = repository.syncDeviceFolderSnapshot(folderName, items)
+            isWebSyncing.value = false
+            res.onSuccess { count ->
+                if (!silent) {
+                    showSnackbar("Synced $count items from '$folderName' to Real-Time Web Index!")
+                }
+            }.onFailure { err ->
+                if (!silent) {
+                    showSnackbar("Web sync failed: ${err.localizedMessage}")
+                }
+            }
+        }
+    }
+
+    fun uploadDeviceFileAndIndex(
+        folderName: String,
+        item: com.example.manager.DeviceFileItem
+    ) {
+        viewModelScope.launch {
+            isWebSyncing.value = true
+            showSnackbar("Uploading ${item.name} to Firebase Bucket & Web Sync...")
+            val res = repository.uploadDeviceFileToCloudAndIndex(folderName, item)
+            isWebSyncing.value = false
+            res.onSuccess {
+                showSnackbar("${item.name} is now live on Web & Firebase Storage!")
+            }.onFailure { err ->
+                showSnackbar("Upload failed: ${err.localizedMessage}")
+            }
+        }
+    }
+
     fun onUserSignedIn(user: com.google.firebase.auth.FirebaseUser) {
         currentUser.value = user
         repository.onUserSignedIn(user)
@@ -262,6 +399,7 @@ class AppPulseViewModel(application: Application) : AndroidViewModel(application
 
     fun signOut() {
         val credentialManager = androidx.credentials.CredentialManager.create(getApplication())
+        repository.stopObservingFirestore()
         com.example.auth.AuthManager.signOut(
             credentialManager = credentialManager,
             onSignOutComplete = {

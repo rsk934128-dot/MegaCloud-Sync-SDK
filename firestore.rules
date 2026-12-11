@@ -36,6 +36,26 @@ service cloud.firestore {
         data.threatLevel is string;
     }
 
+    function isValidDeviceFile(data, userId) {
+      return data.userId == userId &&
+        !('id' in data) &&
+        data.fileKey is string &&
+        data.fileKey.size() > 0 &&
+        data.fileKey.size() <= 256 &&
+        data.fileName is string &&
+        data.fileName.size() > 0 &&
+        data.fileName.size() <= 256 &&
+        data.folderName is string &&
+        data.relativePath is string &&
+        data.mimeType is string &&
+        data.sizeBytes is number &&
+        data.sizeBytes >= 0 &&
+        data.lastModifiedMs is number &&
+        data.folder is bool &&
+        data.uploadRequested is bool &&
+        data.syncedToStorage is bool;
+    }
+
     // User Profile
     match /users/{userId} {
       allow read: if isOwner(userId);
@@ -56,6 +76,17 @@ service cloud.firestore {
         allow read: if isOwner(userId);
         allow create: if isOwner(userId) && isValidBackedUpApk(request.resource.data, userId);
         allow update: if isOwner(userId) && isValidBackedUpApk(request.resource.data, userId);
+        allow delete: if isOwner(userId);
+      }
+
+      // Real-Time Mobile Device Files Subcollection (shared with Web Dashboard)
+      match /deviceFiles/{fileKey} {
+        allow read: if isOwner(userId);
+        allow create: if isOwner(userId) && isValidDeviceFile(request.resource.data, userId);
+        allow update: if isOwner(userId) &&
+          request.resource.data.userId == resource.data.userId &&
+          request.resource.data.fileKey == resource.data.fileKey &&
+          isValidDeviceFile(request.resource.data, userId);
         allow delete: if isOwner(userId);
       }
     }

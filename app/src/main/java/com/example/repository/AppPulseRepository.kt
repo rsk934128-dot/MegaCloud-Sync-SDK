@@ -3,9 +3,14 @@ package com.example.repository
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Build
 import androidx.core.content.FileProvider
+import com.example.data.firebase.FirebaseStorageManager
+import com.example.data.model.FirestoreDeviceFile
 import com.example.data.repository.FirebaseRepository
 import com.example.manager.ApkSecurityScanner
+import com.example.manager.DeviceFileItem
+import com.example.manager.DeviceFileManager
 import com.example.manager.MegaCloudManager
 import com.example.manager.TransferQueueManager
 import com.example.model.AppAuditItem
@@ -35,6 +40,8 @@ class AppPulseRepository(
     val apkSecurityScanner = ApkSecurityScanner(context)
     val transferQueueManager = TransferQueueManager(megaCloudManager, scope)
     val firebaseRepository = FirebaseRepository(context)
+    val deviceFileManager = DeviceFileManager(context)
+    val firebaseStorageManager = FirebaseStorageManager(context)
 
     private val _installedApps = MutableStateFlow<List<AppAuditItem>>(emptyList())
     val installedApps: StateFlow<List<AppAuditItem>> = _installedApps.asStateFlow()
@@ -59,7 +66,12 @@ class AppPulseRepository(
 
     val transfers: StateFlow<List<TransferItem>> = transferQueueManager.transfers
 
+    private val _syncedDeviceFiles = MutableStateFlow<List<FirestoreDeviceFile>>(emptyList())
+    val syncedDeviceFiles: StateFlow<List<FirestoreDeviceFile>> = _syncedDeviceFiles.asStateFlow()
+
+    private val inFlightWebUploads = mutableSetOf<String>()
     private var firestoreObservationJob: Job? = null
+    private var deviceFilesObservationJob: Job? = null
 
     init {
         // Initial load
@@ -106,6 +118,126 @@ class AppPulseRepository(
                 }
             }
         }
+
+        deviceFilesObservationJob?.cancel()
+        deviceFilesObservationJob = scope.launch {
+            firebaseRepository.observeDeviceFiles().collect { deviceFiles ->
+                _syncedDeviceFiles.value = deviceFiles
+
+                // Real-time fulfillment: if a web dashboard sets uploadRequested = true,
+                // automatically upload the file from the phone and update downloadUrl in Firestore.
+                deviceFiles
+                    .filter { it.uploadRequested && !it.folder && it.localUriOrPath.isNotBlank() }
+                    .forEach { requestedFile ->
+                        if (inFlightWebUploads.add(requestedFile.fileKey)) {
+                            scope.launch {
+                                try {
+                                    val bytes = deviceFileManager.readBytesFromUriOrPath(requestedFile.localUriOrPath)
+                                    if (bytes != null) {
+                                        val uploadResult = firebaseStorageManager.uploadToRemoteStorage(
+                                            fileName = requestedFile.fileName,
+                                            content = bytes,
+                                            contentType = requestedFile.mimeType,
+                                            destinationFolder = "device_sync/${requestedFile.folderName}"
+                                        )
+                                        uploadResult.onSuccess { uploaded ->
+                                            firebaseRepository.markDeviceFileUploaded(
+                                                fileKey = requestedFile.fileKey,
+                                                downloadUrl = uploaded.downloadUrl ?: "",
+                                                storagePath = uploaded.path
+                                            )
+                                        }
+                                    }
+                                } finally {
+                                    inFlightWebUploads.remove(requestedFile.fileKey)
+                                }
+                            }
+                        }
+                    }
+            }
+        }
+    }
+
+    fun stopObservingFirestore() {
+        firestoreObservationJob?.cancel()
+        deviceFilesObservationJob?.cancel()
+        _syncedDeviceFiles.value = emptyList()
+    }
+
+    suspend fun syncDeviceFolderSnapshot(
+        folderName: String,
+        items: List<DeviceFileItem>
+    ): Result<Int> {
+        val uid = FirebaseAuth.getInstance().currentUser?.uid
+            ?: return Result.failure(IllegalStateException("Sign in to enable real-time Web Sync."))
+        val deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+        val mapped = items.map { item ->
+            val uriOrPath = item.uri?.toString() ?: item.localFile?.absolutePath ?: ""
+            val fileKey = deviceFileManager.buildStableFileKey(folderName, item.id)
+            FirestoreDeviceFile(
+                userId = uid,
+                fileKey = fileKey,
+                fileName = item.name,
+                folderName = folderName,
+                relativePath = "$folderName/${item.name}",
+                mimeType = item.mimeType,
+                sizeBytes = item.sizeBytes,
+                lastModifiedMs = item.lastModifiedMs,
+                folder = item.isFolder,
+                uploadRequested = false,
+                syncedToStorage = false,
+                deviceName = deviceModel,
+                localUriOrPath = uriOrPath
+            )
+        }
+        return firebaseRepository.syncDeviceFiles(mapped)
+    }
+
+    suspend fun uploadDeviceFileToCloudAndIndex(
+        folderName: String,
+        item: DeviceFileItem
+    ): Result<String> {
+        val bytes = deviceFileManager.readBytesForUpload(item)
+            ?: return Result.failure(IllegalStateException("Unable to read ${item.name}"))
+        val uploadResult = firebaseStorageManager.uploadToRemoteStorage(
+            fileName = item.name,
+            content = bytes,
+            contentType = item.mimeType,
+            destinationFolder = "device_sync/$folderName"
+        )
+        return uploadResult.fold(
+            onSuccess = { uploaded ->
+                val uid = FirebaseAuth.getInstance().currentUser?.uid
+                if (uid != null) {
+                    val fileKey = deviceFileManager.buildStableFileKey(folderName, item.id)
+                    val uriOrPath = item.uri?.toString() ?: item.localFile?.absolutePath ?: ""
+                    val deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
+                    firebaseRepository.syncDeviceFiles(
+                        listOf(
+                            FirestoreDeviceFile(
+                                userId = uid,
+                                fileKey = fileKey,
+                                fileName = item.name,
+                                folderName = folderName,
+                                relativePath = "$folderName/${item.name}",
+                                mimeType = item.mimeType,
+                                sizeBytes = item.sizeBytes,
+                                lastModifiedMs = item.lastModifiedMs,
+                                folder = item.isFolder,
+                                uploadRequested = false,
+                                syncedToStorage = true,
+                                downloadUrl = uploaded.downloadUrl ?: "",
+                                storagePath = uploaded.path,
+                                deviceName = deviceModel,
+                                localUriOrPath = uriOrPath
+                            )
+                        )
+                    )
+                }
+                Result.success(uploaded.path)
+            },
+            onFailure = { Result.failure(it) }
+        )
     }
 
     fun refreshApps() {

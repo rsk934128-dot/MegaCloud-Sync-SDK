@@ -24,8 +24,10 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Dashboard
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Sync
@@ -38,6 +40,7 @@ import androidx.compose.material3.Badge
 import androidx.compose.material3.BadgedBox
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
@@ -68,10 +71,13 @@ import com.example.ui.dialogs.CreateFolderDialog
 import com.example.ui.dialogs.ShareLinkDialog
 import com.example.ui.dialogs.ThreatReportDialog
 import com.example.ui.dialogs.UploadFileDialog
+import com.example.auth.configureAppCheck
 import com.example.ui.screens.ApkSecurityScreen
 import com.example.ui.screens.CloudDriveScreen
 import com.example.ui.screens.DashboardScreen
+import com.example.ui.screens.DeviceFilesScreen
 import com.example.ui.screens.FirebaseStorageScreen
+import com.example.ui.screens.GeminiAiScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TransfersScreen
 import com.example.ui.theme.CyanPrimary
@@ -86,6 +92,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        configureAppCheck(this, intent)
         enableEdgeToEdge()
 
         setContent {
@@ -141,7 +148,9 @@ class MainActivity : ComponentActivity() {
                         }
                     )
                 } else {
-                    AppPulseMainApp(viewModel = viewModel)
+                    androidx.compose.runtime.key(currentUser?.uid ?: "demo") {
+                        AppPulseMainApp(viewModel = viewModel)
+                    }
                 }
             }
         }
@@ -230,6 +239,28 @@ fun AppPulseMainApp(viewModel: AppPulseViewModel) {
                                 fontWeight = FontWeight.SemiBold
                             )
                         }
+                    }
+                },
+                actions = {
+                    IconButton(
+                        onClick = { viewModel.selectTab(NavTab.DEVICE_FILES) },
+                        modifier = Modifier.testTag("top_bar_device_files_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.FolderOpen,
+                            contentDescription = "Mobile File Manager",
+                            tint = if (selectedTab == NavTab.DEVICE_FILES) CyanPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(
+                        onClick = { viewModel.selectTab(NavTab.GEMINI_AI) },
+                        modifier = Modifier.testTag("top_bar_gemini_ai_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AutoAwesome,
+                            contentDescription = "Gemini AI Security Analyst",
+                            tint = if (selectedTab == NavTab.GEMINI_AI) CyanPrimary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
                     }
                 },
                 colors = TopAppBarDefaults.topAppBarColors(
@@ -386,7 +417,9 @@ fun AppPulseMainApp(viewModel: AppPulseViewModel) {
                     NavTab.DASHBOARD -> DashboardScreen(viewModel = viewModel)
                     NavTab.CLOUD_DRIVE -> CloudDriveScreen(viewModel = viewModel)
                     NavTab.FIREBASE_STORAGE -> FirebaseStorageScreen(viewModel = viewModel)
+                    NavTab.DEVICE_FILES -> DeviceFilesScreen(viewModel = viewModel)
                     NavTab.APK_AUDIT -> ApkSecurityScreen(viewModel = viewModel)
+                    NavTab.GEMINI_AI -> GeminiAiScreen(viewModel = viewModel)
                     NavTab.TRANSFERS -> TransfersScreen(viewModel = viewModel)
                     NavTab.SETTINGS -> SettingsScreen(viewModel = viewModel)
                 }

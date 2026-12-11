@@ -52,6 +52,31 @@
         "createdAt": { "type": "timestamp", "required": false },
         "updatedAt": { "type": "timestamp", "required": false }
       }
+    },
+    "DeviceFileEntity": {
+      "collection": "deviceFiles",
+      "path": "/users/{userId}/deviceFiles/{fileKey}",
+      "description": "Real-time mobile device file & folder index synchronized with Web Dashboard",
+      "fields": {
+        "id": { "type": "string", "required": false },
+        "userId": { "type": "string", "required": true },
+        "fileKey": { "type": "string", "required": true },
+        "fileName": { "type": "string", "required": true },
+        "folderName": { "type": "string", "required": true },
+        "relativePath": { "type": "string", "required": true },
+        "mimeType": { "type": "string", "required": true },
+        "sizeBytes": { "type": "number", "required": true },
+        "lastModifiedMs": { "type": "number", "required": true },
+        "folder": { "type": "boolean", "required": true },
+        "uploadRequested": { "type": "boolean", "required": true },
+        "syncedToStorage": { "type": "boolean", "required": true },
+        "downloadUrl": { "type": "string", "required": false },
+        "storagePath": { "type": "string", "required": false },
+        "deviceName": { "type": "string", "required": false },
+        "localUriOrPath": { "type": "string", "required": false },
+        "createdAt": { "type": "timestamp", "required": false },
+        "updatedAt": { "type": "timestamp", "required": false }
+      }
     }
   }
 }

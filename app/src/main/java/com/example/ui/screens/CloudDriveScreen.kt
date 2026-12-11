@@ -256,24 +256,48 @@ fun CloudDriveScreen(
             }
         }
 
-        // Quick Switch to Firebase Bucket
-        OutlinedButton(
-            onClick = { viewModel.selectTab(com.example.viewmodel.NavTab.FIREBASE_STORAGE) },
-            shape = RoundedCornerShape(8.dp),
-            colors = ButtonDefaults.outlinedButtonColors(contentColor = SecurityAmber),
+        // Quick Switches: Firebase Bucket & Mobile File Manager
+        Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 6.dp)
-                .testTag("switch_to_firebase_storage_btn")
+                .padding(bottom = 6.dp),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            Icon(
-                imageVector = Icons.Default.Cloud,
-                contentDescription = null,
-                modifier = Modifier.size(16.dp),
-                tint = SecurityAmber
-            )
-            Spacer(modifier = Modifier.width(6.dp))
-            Text("Switch to Firebase Cloud Storage Bucket Inventory", fontSize = 11.sp, fontWeight = FontWeight.Bold)
+            OutlinedButton(
+                onClick = { viewModel.selectTab(com.example.viewmodel.NavTab.FIREBASE_STORAGE) },
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = SecurityAmber),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("switch_to_firebase_storage_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Cloud,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = SecurityAmber
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Firebase Bucket", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
+
+            OutlinedButton(
+                onClick = { viewModel.selectTab(com.example.viewmodel.NavTab.DEVICE_FILES) },
+                shape = RoundedCornerShape(8.dp),
+                colors = ButtonDefaults.outlinedButtonColors(contentColor = CyanPrimary),
+                modifier = Modifier
+                    .weight(1f)
+                    .testTag("open_device_folders_btn")
+            ) {
+                Icon(
+                    imageVector = Icons.Default.Folder,
+                    contentDescription = null,
+                    modifier = Modifier.size(15.dp),
+                    tint = CyanPrimary
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text("Phone Folders", fontSize = 11.sp, fontWeight = FontWeight.Bold, maxLines = 1)
+            }
         }
 
         // Action Toolbar
