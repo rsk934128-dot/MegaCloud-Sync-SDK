@@ -38,6 +38,7 @@ import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Share
 import androidx.compose.material.icons.filled.Shield
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.UploadFile
 import androidx.compose.material.icons.filled.Visibility
@@ -250,6 +251,18 @@ fun CloudDriveScreen(
                         imageVector = Icons.Default.UploadFile,
                         contentDescription = "Pick Device File",
                         tint = SecurityGreen,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+
+                IconButton(
+                    onClick = { viewModel.selectTab(com.example.viewmodel.NavTab.MEGA_SDK_INIT) },
+                    modifier = Modifier.size(32.dp).testTag("drive_sdk_setup_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Tune,
+                        contentDescription = "MEGA SDK Setup",
+                        tint = CyanPrimary,
                         modifier = Modifier.size(20.dp)
                     )
                 }

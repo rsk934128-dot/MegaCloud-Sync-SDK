@@ -6,6 +6,7 @@ import android.net.Uri
 import android.os.Build
 import androidx.core.content.FileProvider
 import com.example.data.firebase.FirebaseStorageManager
+import com.example.data.local.MegaPreferencesStore
 import com.example.data.model.FirestoreDeviceFile
 import com.example.data.repository.FirebaseRepository
 import com.example.manager.ApkSecurityScanner
@@ -17,6 +18,7 @@ import com.example.model.AppAuditItem
 import com.example.model.CloudAccount
 import com.example.model.CloudFileItem
 import com.example.model.CloudSyncSettings
+import com.example.model.MegaSdkInitState
 import com.example.model.ThreatAuditReport
 import com.example.model.ThreatLevel
 import com.example.model.TransferItem
@@ -42,6 +44,7 @@ class AppPulseRepository(
     val firebaseRepository = FirebaseRepository(context)
     val deviceFileManager = DeviceFileManager(context)
     val firebaseStorageManager = FirebaseStorageManager(context)
+    private val megaPreferencesStore = MegaPreferencesStore(context)
 
     private val _installedApps = MutableStateFlow<List<AppAuditItem>>(emptyList())
     val installedApps: StateFlow<List<AppAuditItem>> = _installedApps.asStateFlow()
@@ -64,6 +67,9 @@ class AppPulseRepository(
     private val _settings = MutableStateFlow(CloudSyncSettings())
     val settings: StateFlow<CloudSyncSettings> = _settings.asStateFlow()
 
+    private val _megaSdkInitState = MutableStateFlow<MegaSdkInitState>(MegaSdkInitState.Idle)
+    val megaSdkInitState: StateFlow<MegaSdkInitState> = _megaSdkInitState.asStateFlow()
+
     val transfers: StateFlow<List<TransferItem>> = transferQueueManager.transfers
 
     private val _syncedDeviceFiles = MutableStateFlow<List<FirestoreDeviceFile>>(emptyList())
@@ -72,8 +78,36 @@ class AppPulseRepository(
     private val inFlightWebUploads = mutableSetOf<String>()
     private var firestoreObservationJob: Job? = null
     private var deviceFilesObservationJob: Job? = null
+    private var hasObservedSavedPrefs = false
 
     init {
+        // Hydrate persisted MEGA credentials and sync preferences
+        scope.launch {
+            megaPreferencesStore.configFlow.collect { stored ->
+                if (!hasObservedSavedPrefs) {
+                    hasObservedSavedPrefs = true
+                    if (stored.hasSavedConfig) {
+                        _cloudAccount.value = stored.account
+                        _settings.value = stored.settings
+                        val host = try {
+                            android.net.Uri.parse(stored.settings.liveEndpointUrl).host ?: "g.api.mega.co.nz"
+                        } catch (_: Exception) {
+                            "g.api.mega.co.nz"
+                        }
+                        _megaSdkInitState.value = MegaSdkInitState.Initialized(
+                            sessionId = "mega_saved_${stored.account.sessionToken.take(4)}",
+                            provider = stored.account.provider,
+                            endpointHost = host,
+                            encrypted = stored.settings.clientSideAesEncryption,
+                            latencyMs = 0L,
+                            initializedAtMs = stored.account.lastSyncTime,
+                            reachable = stored.account.isConnected
+                        )
+                    }
+                }
+            }
+        }
+
         // Initial load
         refreshApps()
         loadCloudFiles("/")
@@ -410,9 +444,48 @@ class AppPulseRepository(
 
     fun updateAccount(account: CloudAccount) {
         _cloudAccount.value = account
+        scope.launch {
+            megaPreferencesStore.saveConfiguration(account, _settings.value)
+        }
     }
 
     fun updateSettings(settings: CloudSyncSettings) {
         _settings.value = settings
+        scope.launch {
+            megaPreferencesStore.saveConfiguration(_cloudAccount.value, settings)
+        }
+    }
+
+    suspend fun initializeMegaSdk(
+        account: CloudAccount,
+        settings: CloudSyncSettings
+    ): Result<MegaSdkInitState.Initialized> {
+        _megaSdkInitState.value = MegaSdkInitState.Initializing
+        val result = megaCloudManager.initializeSdk(account, settings)
+        result.onSuccess { initialized ->
+            val updatedAccount = account.copy(
+                isConnected = true,
+                isEncrypted = settings.clientSideAesEncryption,
+                lastSyncTime = initialized.initializedAtMs
+            )
+            _cloudAccount.value = updatedAccount
+            _settings.value = settings
+            megaPreferencesStore.saveConfiguration(updatedAccount, settings)
+            _megaSdkInitState.value = initialized
+        }.onFailure { err ->
+            _megaSdkInitState.value = MegaSdkInitState.Error(
+                err.message ?: "Failed to initialize MEGA SDK."
+            )
+        }
+        return result
+    }
+
+    suspend fun resetMegaSdkConfig() {
+        val defaultAccount = CloudAccount()
+        val defaultSettings = CloudSyncSettings(webDashboardUrl = _settings.value.webDashboardUrl)
+        _cloudAccount.value = defaultAccount
+        _settings.value = defaultSettings
+        megaPreferencesStore.clearConfiguration()
+        _megaSdkInitState.value = MegaSdkInitState.Idle
     }
 }

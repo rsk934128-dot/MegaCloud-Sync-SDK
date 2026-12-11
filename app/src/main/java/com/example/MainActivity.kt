@@ -78,6 +78,7 @@ import com.example.ui.screens.DashboardScreen
 import com.example.ui.screens.DeviceFilesScreen
 import com.example.ui.screens.FirebaseStorageScreen
 import com.example.ui.screens.GeminiAiScreen
+import com.example.ui.screens.MegaSdkInitScreen
 import com.example.ui.screens.SettingsScreen
 import com.example.ui.screens.TransfersScreen
 import com.example.ui.theme.CyanPrimary
@@ -176,7 +177,11 @@ fun AppPulseMainApp(viewModel: AppPulseViewModel) {
 
     // Support hardware/system back button
     BackHandler(enabled = selectedTab != NavTab.DASHBOARD) {
-        viewModel.selectTab(NavTab.DASHBOARD)
+        if (selectedTab == NavTab.MEGA_SDK_INIT) {
+            viewModel.navigateBackFromMegaSdkSetup()
+        } else {
+            viewModel.selectTab(NavTab.DASHBOARD)
+        }
     }
 
     // Dialog state collectors
@@ -422,6 +427,7 @@ fun AppPulseMainApp(viewModel: AppPulseViewModel) {
                     NavTab.GEMINI_AI -> GeminiAiScreen(viewModel = viewModel)
                     NavTab.TRANSFERS -> TransfersScreen(viewModel = viewModel)
                     NavTab.SETTINGS -> SettingsScreen(viewModel = viewModel)
+                    NavTab.MEGA_SDK_INIT -> MegaSdkInitScreen(viewModel = viewModel)
                 }
             }
         }

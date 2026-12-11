@@ -100,3 +100,18 @@ data class CloudSyncSettings(
     val apiKey: String = "apppulse-mega-v3-enterprise",
     val webDashboardUrl: String = "https://megacloud-sync-sdk.vercel.app/"
 )
+
+sealed interface MegaSdkInitState {
+    data object Idle : MegaSdkInitState
+    data object Initializing : MegaSdkInitState
+    data class Initialized(
+        val sessionId: String,
+        val provider: String,
+        val endpointHost: String,
+        val encrypted: Boolean,
+        val latencyMs: Long,
+        val initializedAtMs: Long,
+        val reachable: Boolean
+    ) : MegaSdkInitState
+    data class Error(val message: String) : MegaSdkInitState
+}

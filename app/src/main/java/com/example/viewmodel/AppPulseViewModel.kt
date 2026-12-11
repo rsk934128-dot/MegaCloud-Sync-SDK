@@ -32,7 +32,8 @@ enum class NavTab(val title: String) {
     APK_AUDIT("Security Audit"),
     GEMINI_AI("Gemini AI"),
     TRANSFERS("Transfers"),
-    SETTINGS("Settings")
+    SETTINGS("Settings"),
+    MEGA_SDK_INIT("MEGA SDK Setup")
 }
 
 class AppPulseViewModel(application: Application) : AndroidViewModel(application) {
@@ -45,6 +46,7 @@ class AppPulseViewModel(application: Application) : AndroidViewModel(application
     val auditReports: StateFlow<List<ThreatAuditReport>> = repository.auditReports
     val cloudAccount: StateFlow<CloudAccount> = repository.cloudAccount
     val settings: StateFlow<CloudSyncSettings> = repository.settings
+    val megaSdkInitState: StateFlow<com.example.model.MegaSdkInitState> = repository.megaSdkInitState
     val transfers: StateFlow<List<TransferItem>> = repository.transfers
     val syncedDeviceFiles: StateFlow<List<com.example.data.model.FirestoreDeviceFile>> = repository.syncedDeviceFiles
     val isWebSyncing = MutableStateFlow(false)
@@ -78,6 +80,7 @@ class AppPulseViewModel(application: Application) : AndroidViewModel(application
 
     // UI State
     val selectedTab = MutableStateFlow(NavTab.DASHBOARD)
+    private val previousTabBeforeSetup = MutableStateFlow(NavTab.SETTINGS)
     val appSearchQuery = MutableStateFlow("")
     val filterCriticalOnly = MutableStateFlow(false)
     val selectedAppForDetail = MutableStateFlow<AppAuditItem?>(null)
@@ -219,7 +222,14 @@ class AppPulseViewModel(application: Application) : AndroidViewModel(application
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyList())
 
     fun selectTab(tab: NavTab) {
+        if (tab == NavTab.MEGA_SDK_INIT && selectedTab.value != NavTab.MEGA_SDK_INIT) {
+            previousTabBeforeSetup.value = selectedTab.value
+        }
         selectedTab.value = tab
+    }
+
+    fun navigateBackFromMegaSdkSetup() {
+        selectedTab.value = previousTabBeforeSetup.value
     }
 
     fun showSnackbar(msg: String) {
@@ -355,6 +365,57 @@ class AppPulseViewModel(application: Application) : AndroidViewModel(application
     fun updateSettings(settings: CloudSyncSettings) {
         repository.updateSettings(settings)
         showSnackbar("Sync preferences saved.")
+    }
+
+    fun initializeMegaSdk(
+        provider: String,
+        email: String,
+        sessionToken: String,
+        apiKey: String,
+        liveEndpointUrl: String,
+        syncOnWifiOnly: Boolean,
+        autoBackupThreatReports: Boolean,
+        autoBackupHighRiskApks: Boolean,
+        clientSideAesEncryption: Boolean
+    ) {
+        viewModelScope.launch {
+            val currentAcc = repository.cloudAccount.value
+            val currentPrefs = repository.settings.value
+
+            val newAccount = currentAcc.copy(
+                provider = provider.trim().ifBlank { "MEGA Cloud" },
+                email = email.trim(),
+                sessionToken = sessionToken.trim(),
+                isEncrypted = clientSideAesEncryption
+            )
+            val newSettings = currentPrefs.copy(
+                syncOnWifiOnly = syncOnWifiOnly,
+                autoBackupThreatReports = autoBackupThreatReports,
+                autoBackupHighRiskApks = autoBackupHighRiskApks,
+                clientSideAesEncryption = clientSideAesEncryption,
+                liveEndpointUrl = liveEndpointUrl.trim(),
+                apiKey = apiKey.trim()
+            )
+
+            val result = repository.initializeMegaSdk(newAccount, newSettings)
+            result.onSuccess { initialized ->
+                val modeLabel = if (initialized.reachable) {
+                    "Endpoint verified (${initialized.latencyMs}ms)"
+                } else {
+                    "Offline standby"
+                }
+                showSnackbar("MEGA SDK initialized ($modeLabel) & preferences saved.")
+            }.onFailure { err ->
+                showSnackbar(err.message ?: "MEGA SDK initialization failed.")
+            }
+        }
+    }
+
+    fun resetMegaSdkConfiguration() {
+        viewModelScope.launch {
+            repository.resetMegaSdkConfig()
+            showSnackbar("MEGA SDK credentials and sync preferences reset to defaults.")
+        }
     }
 
     fun syncDeviceFolderToWeb(

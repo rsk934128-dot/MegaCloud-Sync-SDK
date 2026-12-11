@@ -1,11 +1,15 @@
 package com.example.manager
 
 import android.content.Context
+import android.util.Patterns
 import com.example.model.CloudAccount
 import com.example.model.CloudFileItem
+import com.example.model.CloudSyncSettings
+import com.example.model.MegaSdkInitState
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withContext
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
@@ -22,6 +26,76 @@ class MegaCloudManager(private val context: Context) {
         .readTimeout(60, TimeUnit.SECONDS)
         .writeTimeout(60, TimeUnit.SECONDS)
         .build()
+
+    suspend fun initializeSdk(
+        account: CloudAccount,
+        settings: CloudSyncSettings
+    ): Result<MegaSdkInitState.Initialized> = withContext(Dispatchers.IO) {
+        val trimmedEmail = account.email.trim()
+        if (trimmedEmail.isBlank() || !Patterns.EMAIL_ADDRESS.matcher(trimmedEmail).matches()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Enter a valid MEGA account email address.")
+            )
+        }
+
+        val trimmedToken = account.sessionToken.trim()
+        if (trimmedToken.length < 6) {
+            return@withContext Result.failure(
+                IllegalArgumentException("Session token or master key must be at least 6 characters.")
+            )
+        }
+
+        val trimmedApiKey = settings.apiKey.trim()
+        if (trimmedApiKey.isBlank()) {
+            return@withContext Result.failure(
+                IllegalArgumentException("SDK API / App Key cannot be empty.")
+            )
+        }
+
+        val parsedUrl = settings.liveEndpointUrl.trim().toHttpUrlOrNull()
+            ?: return@withContext Result.failure(
+                IllegalArgumentException("Enter a valid https:// or http:// SDK endpoint URL.")
+            )
+
+        val startTime = System.currentTimeMillis()
+        var endpointReachable = false
+
+        try {
+            val probeClient = client.newBuilder()
+                .connectTimeout(6, TimeUnit.SECONDS)
+                .readTimeout(6, TimeUnit.SECONDS)
+                .build()
+
+            val probeRequest = Request.Builder()
+                .url(parsedUrl)
+                .head()
+                .addHeader("User-Agent", "AppPulse-MegaSDK/3.0")
+                .addHeader("X-Mega-App-Key", trimmedApiKey)
+                .build()
+
+            probeClient.newCall(probeRequest).execute().use { response ->
+                // Any valid HTTP response (including 400/405 for RPC endpoints) confirms TLS/host reachability
+                endpointReachable = response.code in 200..499
+            }
+        } catch (_: Exception) {
+            endpointReachable = false
+        }
+
+        val latency = (System.currentTimeMillis() - startTime).coerceAtLeast(1L)
+        val sessionId = "mega_sdk_${trimmedToken.take(4)}_${UUID.randomUUID().toString().take(6)}"
+
+        Result.success(
+            MegaSdkInitState.Initialized(
+                sessionId = sessionId,
+                provider = account.provider.ifBlank { "MEGA Cloud" },
+                endpointHost = parsedUrl.host,
+                encrypted = settings.clientSideAesEncryption,
+                latencyMs = latency,
+                initializedAtMs = System.currentTimeMillis(),
+                reachable = endpointReachable
+            )
+        )
+    }
 
     // Active in-memory cloud directory simulation & synced items
     private val cloudDriveHierarchy = mutableListOf(
