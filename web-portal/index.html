@@ -121,16 +121,16 @@
     <form id="configForm" method="dialog" class="modal-card">
       <h3>Firebase Web App Config</h3>
       <p class="muted">
-        Pre-filled with your Android backend IDs. Paste your Web App <code>apiKey</code> &amp; <code>appId</code> (or full <code>firebaseConfig</code> snippet) from Firebase Console → Project Settings → Your Apps (Web).
+        Pre-filled with your Android backend IDs. In Firebase Console → <strong>Project Settings → Your Apps</strong>, add a <strong>Web App (&lt;/&gt;)</strong> and paste the Web <code>apiKey</code> (starts with <code>AIza...</code>) &amp; <code>appId</code> below. Do not use an Android-restricted key or OAuth Client ID.
       </p>
 
       <label>Quick Paste Full <code>firebaseConfig</code> JSON / JS (Optional)
-        <textarea id="snippetPasteInput" rows="3" placeholder='{ apiKey: "...", appId: "..." }'></textarea>
+        <textarea id="snippetPasteInput" rows="3" placeholder='{ apiKey: "AIza...", appId: "1:869767926548:web:..." }'></textarea>
       </label>
 
       <div class="modal-fields">
-        <label>API Key
-          <input id="cfgApiKey" type="text" placeholder="AIza..." required />
+        <label>Web API Key (<code>AIza...</code>)
+          <input id="cfgApiKey" type="text" placeholder="AIzaSy..." required />
         </label>
         <label>Web App ID (Optional)
           <input id="cfgAppId" type="text" placeholder="1:869767926548:web:..." />
@@ -149,7 +149,10 @@
         </label>
       </div>
 
+      <p id="configModalError" class="error-text hidden"></p>
+
       <div class="modal-actions">
+        <button id="resetConfigBtn" type="button" class="btn btn-danger">Reset Config</button>
         <button id="closeConfigBtn" type="button" class="btn btn-outline">Cancel</button>
         <button type="submit" class="btn btn-primary">Save &amp; Connect</button>
       </div>

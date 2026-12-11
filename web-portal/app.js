@@ -69,6 +69,8 @@ const filesList = document.getElementById("filesList");
 const configModal = document.getElementById("configModal");
 const configForm = document.getElementById("configForm");
 const closeConfigBtn = document.getElementById("closeConfigBtn");
+const resetConfigBtn = document.getElementById("resetConfigBtn");
+const configModalError = document.getElementById("configModalError");
 const snippetPasteInput = document.getElementById("snippetPasteInput");
 const toastEl = document.getElementById("toast");
 
@@ -106,7 +108,7 @@ function formatAuthError(err) {
     return "This sign-in method is disabled. Enable Google / Email-Password in Firebase Console -> Authentication -> Sign-in method.";
   }
   if (code === "auth/invalid-api-key" || code === "auth/api-key-not-valid.-please-pass-a-valid-api-key.") {
-    return "Invalid Firebase Web API Key. Click 'Firebase Config' and paste the valid Web apiKey from Firebase Console.";
+    return "Invalid or restricted Firebase Web API Key. Click 'Firebase Config' and paste an unrestricted Web App apiKey (starts with AIza...) from Firebase Console -> Project Settings -> Your Apps (Web </>). Note: Android-only keys from google-services.json are rejected by browsers.";
   }
   if (code === "auth/popup-blocked") {
     return "Popup blocked by browser. Redirecting to Google Sign-In...";
@@ -129,21 +131,18 @@ function formatBytes(bytes) {
   return `${value.toFixed(idx === 0 ? 0 : 1)} ${units[idx]}`;
 }
 
-function populateConfigModal(cfg) {
-  document.getElementById("cfgApiKey").value = cfg.apiKey || "";
-  document.getElementById("cfgAppId").value = cfg.appId || "";
-  document.getElementById("cfgProjectId").value = cfg.projectId || DEFAULT_CONFIG.projectId;
-  document.getElementById("cfgAuthDomain").value = cfg.authDomain || DEFAULT_CONFIG.authDomain;
-  document.getElementById("cfgStorageBucket").value = cfg.storageBucket || DEFAULT_CONFIG.storageBucket;
-  document.getElementById("cfgDatabaseId").value = cfg.databaseId || DEFAULT_CONFIG.databaseId;
+function sanitizeFieldValue(val) {
+  return String(val || "")
+    .trim()
+    .replace(/^["'`]+/, "")
+    .replace(/["'`,;\s]+$/, "");
 }
 
-snippetPasteInput.addEventListener("input", () => {
-  const raw = snippetPasteInput.value;
+function applySnippetText(raw) {
   const extract = (key) => {
     const regex = new RegExp(`["']?${key}["']?\\s*:\\s*["']([^"']+)["']`);
     const match = raw.match(regex);
-    return match ? match[1] : null;
+    return match ? sanitizeFieldValue(match[1]) : null;
   };
   const apiKey = extract("apiKey");
   const appId = extract("appId");
@@ -156,6 +155,27 @@ snippetPasteInput.addEventListener("input", () => {
   if (projectId) document.getElementById("cfgProjectId").value = projectId;
   if (authDomain) document.getElementById("cfgAuthDomain").value = authDomain;
   if (storageBucket) document.getElementById("cfgStorageBucket").value = storageBucket;
+}
+
+function populateConfigModal(cfg) {
+  configModalError.classList.add("hidden");
+  document.getElementById("cfgApiKey").value = cfg.apiKey || "";
+  document.getElementById("cfgAppId").value = cfg.appId || "";
+  document.getElementById("cfgProjectId").value = cfg.projectId || DEFAULT_CONFIG.projectId;
+  document.getElementById("cfgAuthDomain").value = cfg.authDomain || DEFAULT_CONFIG.authDomain;
+  document.getElementById("cfgStorageBucket").value = cfg.storageBucket || DEFAULT_CONFIG.storageBucket;
+  document.getElementById("cfgDatabaseId").value = cfg.databaseId || DEFAULT_CONFIG.databaseId;
+}
+
+snippetPasteInput.addEventListener("input", () => {
+  applySnippetText(snippetPasteInput.value);
+});
+
+document.getElementById("cfgApiKey").addEventListener("input", (e) => {
+  const raw = e.target.value;
+  if (raw.includes("apiKey")) {
+    applySnippetText(raw);
+  }
 });
 
 function initFirebaseFromConfig() {
@@ -384,16 +404,37 @@ openConfigBtn.addEventListener("click", () => {
 
 closeConfigBtn.addEventListener("click", () => configModal.close());
 
+resetConfigBtn.addEventListener("click", () => {
+  localStorage.removeItem(CONFIG_STORAGE_KEY);
+  populateConfigModal({ ...DEFAULT_CONFIG });
+  snippetPasteInput.value = "";
+  configModalError.classList.add("hidden");
+  showToast("Saved Firebase config cleared.");
+});
+
 configForm.addEventListener("submit", (e) => {
   e.preventDefault();
+  const rawKeyField = document.getElementById("cfgApiKey").value;
+  if (rawKeyField.includes("apiKey")) {
+    applySnippetText(rawKeyField);
+  }
+
+  const cleanApiKey = sanitizeFieldValue(document.getElementById("cfgApiKey").value);
+  if (!/^AIza[0-9A-Za-z_-]{35}$/.test(cleanApiKey)) {
+    configModalError.textContent = "A valid Firebase Web API Key starts with 'AIza' and is 39 characters long (without quotes or commas).";
+    configModalError.classList.remove("hidden");
+    return;
+  }
+
+  configModalError.classList.add("hidden");
   const cfg = {
-    apiKey: document.getElementById("cfgApiKey").value.trim(),
-    appId: document.getElementById("cfgAppId").value.trim(),
-    projectId: document.getElementById("cfgProjectId").value.trim(),
-    authDomain: document.getElementById("cfgAuthDomain").value.trim(),
-    storageBucket: document.getElementById("cfgStorageBucket").value.trim(),
+    apiKey: cleanApiKey,
+    appId: sanitizeFieldValue(document.getElementById("cfgAppId").value),
+    projectId: sanitizeFieldValue(document.getElementById("cfgProjectId").value),
+    authDomain: sanitizeFieldValue(document.getElementById("cfgAuthDomain").value),
+    storageBucket: sanitizeFieldValue(document.getElementById("cfgStorageBucket").value),
     messagingSenderId: DEFAULT_CONFIG.messagingSenderId,
-    databaseId: document.getElementById("cfgDatabaseId").value.trim()
+    databaseId: sanitizeFieldValue(document.getElementById("cfgDatabaseId").value)
   };
   saveConfig(cfg);
   configModal.close();
