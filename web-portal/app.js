@@ -3,6 +3,8 @@ import {
   getAuth,
   GoogleAuthProvider,
   signInWithPopup,
+  signInWithRedirect,
+  getRedirectResult,
   signInWithEmailAndPassword,
   createUserWithEmailAndPassword,
   onAuthStateChanged,
@@ -91,7 +93,28 @@ function saveConfig(cfg) {
 }
 
 function isConfigComplete(cfg) {
-  return Boolean(cfg.apiKey && cfg.appId && cfg.projectId && cfg.databaseId);
+  return Boolean(cfg.apiKey && cfg.projectId && cfg.databaseId);
+}
+
+function formatAuthError(err) {
+  const code = err?.code || "";
+  const host = window.location.hostname || "megacloud-sync-sdk.vercel.app";
+  if (code === "auth/unauthorized-domain") {
+    return `Domain not authorized (${host}). Add "${host}" in Firebase Console -> Authentication -> Settings -> Authorized domains.`;
+  }
+  if (code === "auth/operation-not-allowed") {
+    return "This sign-in method is disabled. Enable Google / Email-Password in Firebase Console -> Authentication -> Sign-in method.";
+  }
+  if (code === "auth/invalid-api-key" || code === "auth/api-key-not-valid.-please-pass-a-valid-api-key.") {
+    return "Invalid Firebase Web API Key. Click 'Firebase Config' and paste the valid Web apiKey from Firebase Console.";
+  }
+  if (code === "auth/popup-blocked") {
+    return "Popup blocked by browser. Redirecting to Google Sign-In...";
+  }
+  if (code === "auth/popup-closed-by-user") {
+    return "Sign-in popup was closed before completing login.";
+  }
+  return err?.message || "Authentication failed.";
 }
 
 function formatBytes(bytes) {
@@ -145,16 +168,23 @@ function initFirebaseFromConfig() {
   }
 
   configWarning.classList.add("hidden");
-  firebaseApp = initializeApp({
+  const initOptions = {
     apiKey: cfg.apiKey,
     authDomain: cfg.authDomain,
     projectId: cfg.projectId,
     storageBucket: cfg.storageBucket,
-    messagingSenderId: cfg.messagingSenderId,
-    appId: cfg.appId
-  });
+    messagingSenderId: cfg.messagingSenderId
+  };
+  if (cfg.appId) initOptions.appId = cfg.appId;
+
+  firebaseApp = initializeApp(initOptions);
   auth = getAuth(firebaseApp);
   db = getFirestore(firebaseApp, cfg.databaseId);
+
+  getRedirectResult(auth).catch((err) => {
+    authError.textContent = formatAuthError(err);
+    authError.classList.remove("hidden");
+  });
 
   onAuthStateChanged(auth, (user) => {
     currentUser = user;
@@ -372,15 +402,30 @@ configForm.addEventListener("submit", (e) => {
 
 googleSignInBtn.addEventListener("click", async () => {
   if (!auth) {
+    authError.textContent = "Please save your Firebase Web API Key first in Firebase Config.";
+    authError.classList.remove("hidden");
     populateConfigModal(loadConfig());
     configModal.showModal();
     return;
   }
   authError.classList.add("hidden");
+  const provider = new GoogleAuthProvider();
+  provider.setCustomParameters({ prompt: "select_account" });
   try {
-    await signInWithPopup(auth, new GoogleAuthProvider());
+    await signInWithPopup(auth, provider);
   } catch (err) {
-    authError.textContent = err.message;
+    const code = err?.code || "";
+    if (code === "auth/popup-blocked" || code === "auth/operation-not-supported-in-this-environment") {
+      try {
+        await signInWithRedirect(auth, provider);
+        return;
+      } catch (redirErr) {
+        authError.textContent = formatAuthError(redirErr);
+        authError.classList.remove("hidden");
+        return;
+      }
+    }
+    authError.textContent = formatAuthError(err);
     authError.classList.remove("hidden");
   }
 });
@@ -388,6 +433,8 @@ googleSignInBtn.addEventListener("click", async () => {
 emailAuthForm.addEventListener("submit", async (e) => {
   e.preventDefault();
   if (!auth) {
+    authError.textContent = "Please save your Firebase Web API Key first in Firebase Config.";
+    authError.classList.remove("hidden");
     populateConfigModal(loadConfig());
     configModal.showModal();
     return;
@@ -396,13 +443,15 @@ emailAuthForm.addEventListener("submit", async (e) => {
   try {
     await signInWithEmailAndPassword(auth, emailInput.value.trim(), passwordInput.value);
   } catch (err) {
-    authError.textContent = err.message;
+    authError.textContent = formatAuthError(err);
     authError.classList.remove("hidden");
   }
 });
 
 createAccountBtn.addEventListener("click", async () => {
   if (!auth) {
+    authError.textContent = "Please save your Firebase Web API Key first in Firebase Config.";
+    authError.classList.remove("hidden");
     populateConfigModal(loadConfig());
     configModal.showModal();
     return;
@@ -411,7 +460,7 @@ createAccountBtn.addEventListener("click", async () => {
   try {
     await createUserWithEmailAndPassword(auth, emailInput.value.trim(), passwordInput.value);
   } catch (err) {
-    authError.textContent = err.message;
+    authError.textContent = formatAuthError(err);
     authError.classList.remove("hidden");
   }
 });
