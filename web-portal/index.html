@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0B1220" />
+  <meta name="description" content="Real-time mobile file manager and cloud vault synced with AppPulse Android." />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="AppPulse Web" />
+  <title>AppPulse Cloud Web Sync</title>
+  <link rel="manifest" href="/manifest.json" />
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png" />
+  <link rel="apple-touch-icon" href="/icons/icon-192.png" />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <header class="topbar">
+      <div class="brand">
+        <img src="/icons/icon-192.png" alt="AppPulse" class="brand-icon" />
+        <div>
+          <h1>AppPulse Web Sync</h1>
+          <p class="subtitle">Real-Time Mobile File Portal</p>
+        </div>
+      </div>
+
+      <div class="topbar-actions">
+        <span id="syncStatusPill" class="pill pill-idle">Offline</span>
+        <button id="installPwaBtn" class="btn btn-outline hidden" type="button">Install App</button>
+        <button id="openConfigBtn" class="btn btn-outline" type="button">Firebase Config</button>
+        <button id="signOutBtn" class="btn btn-danger hidden" type="button">Sign Out</button>
+      </div>
+    </header>
+
+    <!-- Auth / Setup Panel -->
+    <main class="main-content">
+      <section id="authSection" class="auth-card">
+        <div class="auth-header">
+          <div class="badge-live">REAL-TIME PHONE ACCESS</div>
+          <h2>Sign in with the same account as your phone</h2>
+          <p>Browse folders from your Android Phone Files screen in real time and pull any file on demand into Cloud Storage.</p>
+        </div>
+
+        <div id="configWarning" class="alert alert-amber hidden">
+          <span>Firebase Web API Key &amp; App ID are not configured yet. Click <strong>Firebase Config</strong> above to paste your Web App snippet once.</span>
+        </div>
+
+        <div class="auth-actions">
+          <button id="googleSignInBtn" class="btn btn-primary" type="button">
+            Continue with Google
+          </button>
+        </div>
+
+        <div class="divider"><span>or sign in with Email</span></div>
+
+        <form id="emailAuthForm" class="email-form">
+          <input id="emailInput" type="email" placeholder="Email address" required autocomplete="email" />
+          <input id="passwordInput" type="password" placeholder="Password" required autocomplete="current-password" />
+          <div class="form-buttons">
+            <button type="submit" class="btn btn-secondary">Sign In</button>
+            <button id="createAccountBtn" type="button" class="btn btn-outline">Create Account</button>
+          </div>
+        </form>
+        <p id="authError" class="error-text hidden"></p>
+      </section>
+
+      <!-- Live Dashboard Panel -->
+      <section id="dashboardSection" class="hidden">
+        <div class="stats-grid">
+          <div class="stat-card">
+            <span class="stat-label">Signed-In Account</span>
+            <strong id="userEmailText" class="stat-value">-</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Synced Phone Items</span>
+            <strong id="totalFilesCount" class="stat-value cyan">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Cloud Ready</span>
+            <strong id="cloudReadyCount" class="stat-value green">0</strong>
+          </div>
+          <div class="stat-card">
+            <span class="stat-label">Pending Phone Pull</span>
+            <strong id="pendingPullCount" class="stat-value amber">0</strong>
+          </div>
+        </div>
+
+        <div class="controls-bar">
+          <input id="searchInput" type="search" class="search-input" placeholder="Search mobile files or folders..." />
+          <div id="categoryFilters" class="chip-row">
+            <button type="button" class="chip active" data-cat="ALL">All</button>
+            <button type="button" class="chip" data-cat="CLOUD">Cloud Ready</button>
+            <button type="button" class="chip" data-cat="DOCS">Docs</button>
+            <button type="button" class="chip" data-cat="IMAGES">Images</button>
+            <button type="button" class="chip" data-cat="AUDIO">Audio</button>
+            <button type="button" class="chip" data-cat="APK">APKs</button>
+          </div>
+        </div>
+
+        <div class="workspace-grid">
+          <aside class="folders-panel">
+            <h3>Phone Folders</h3>
+            <div id="folderList" class="folder-list"></div>
+          </aside>
+
+          <section class="files-panel">
+            <div class="files-panel-header">
+              <h3 id="activeFolderTitle">All Synced Files</h3>
+              <span id="visibleCountText" class="muted">0 items</span>
+            </div>
+            <div id="filesList" class="files-list"></div>
+          </section>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <!-- Firebase Config Modal -->
+  <dialog id="configModal" class="modal">
+    <form id="configForm" method="dialog" class="modal-card">
+      <h3>Firebase Web App Config</h3>
+      <p class="muted">
+        Pre-filled with your Android backend IDs. Paste your Web App <code>apiKey</code> &amp; <code>appId</code> (or full <code>firebaseConfig</code> snippet) from Firebase Console → Project Settings → Your Apps (Web).
+      </p>
+
+      <label>Quick Paste Full <code>firebaseConfig</code> JSON / JS (Optional)
+        <textarea id="snippetPasteInput" rows="3" placeholder='{ apiKey: "...", appId: "..." }'></textarea>
+      </label>
+
+      <div class="modal-fields">
+        <label>API Key
+          <input id="cfgApiKey" type="text" placeholder="AIza..." required />
+        </label>
+        <label>Web App ID
+          <input id="cfgAppId" type="text" placeholder="1:869767926548:web:..." required />
+        </label>
+        <label>Project ID
+          <input id="cfgProjectId" type="text" required />
+        </label>
+        <label>Auth Domain
+          <input id="cfgAuthDomain" type="text" required />
+        </label>
+        <label>Storage Bucket
+          <input id="cfgStorageBucket" type="text" required />
+        </label>
+        <label>Firestore Database ID
+          <input id="cfgDatabaseId" type="text" required />
+        </label>
+      </div>
+
+      <div class="modal-actions">
+        <button id="closeConfigBtn" type="button" class="btn btn-outline">Cancel</button>
+        <button type="submit" class="btn btn-primary">Save &amp; Connect</button>
+      </div>
+    </form>
+  </dialog>
+
+  <div id="toast" class="toast hidden"></div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>

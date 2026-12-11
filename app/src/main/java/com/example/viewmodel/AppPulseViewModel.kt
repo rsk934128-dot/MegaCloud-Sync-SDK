@@ -4,6 +4,8 @@ import android.app.Application
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
+import android.net.Uri
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import com.example.model.AppAuditItem
@@ -46,6 +48,14 @@ class AppPulseViewModel(application: Application) : AndroidViewModel(application
     val transfers: StateFlow<List<TransferItem>> = repository.transfers
     val syncedDeviceFiles: StateFlow<List<com.example.data.model.FirestoreDeviceFile>> = repository.syncedDeviceFiles
     val isWebSyncing = MutableStateFlow(false)
+
+    private val webPrefs = application.getSharedPreferences("apppulse_web_prefs", Context.MODE_PRIVATE)
+    private val _webDashboardUrl = MutableStateFlow(
+        webPrefs.getString("web_dashboard_url", "https://megacloud-sync-sdk.vercel.app/")
+            ?.ifBlank { "https://megacloud-sync-sdk.vercel.app/" }
+            ?: "https://megacloud-sync-sdk.vercel.app/"
+    )
+    val webDashboardUrl: StateFlow<String> = _webDashboardUrl.asStateFlow()
 
     // Firebase Auth user session
     val currentUser = MutableStateFlow<com.google.firebase.auth.FirebaseUser?>(
@@ -371,6 +381,30 @@ class AppPulseViewModel(application: Application) : AndroidViewModel(application
                     showSnackbar("Web sync failed: ${err.localizedMessage}")
                 }
             }
+        }
+    }
+
+    fun updateWebDashboardUrl(rawUrl: String) {
+        val trimmed = rawUrl.trim()
+        val normalized = when {
+            trimmed.isBlank() -> "https://megacloud-sync-sdk.vercel.app/"
+            trimmed.startsWith("http://", true) || trimmed.startsWith("https://", true) -> trimmed
+            else -> "https://$trimmed"
+        }
+        webPrefs.edit().putString("web_dashboard_url", normalized).apply()
+        _webDashboardUrl.value = normalized
+        showSnackbar("Web Dashboard URL updated: $normalized")
+    }
+
+    fun openWebDashboard(context: Context) {
+        val url = _webDashboardUrl.value
+        try {
+            val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url)).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            }
+            context.startActivity(intent)
+        } catch (e: Exception) {
+            showSnackbar("Could not open browser for $url")
         }
     }
 

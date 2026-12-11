@@ -97,5 +97,6 @@ data class CloudSyncSettings(
     val autoBackupHighRiskApks: Boolean = false,
     val clientSideAesEncryption: Boolean = true,
     val liveEndpointUrl: String = "https://g.api.mega.co.nz/cs",
-    val apiKey: String = "apppulse-mega-v3-enterprise"
+    val apiKey: String = "apppulse-mega-v3-enterprise",
+    val webDashboardUrl: String = "https://megacloud-sync-sdk.vercel.app/"
 )

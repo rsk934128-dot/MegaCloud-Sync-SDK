@@ -19,10 +19,13 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Key
+import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
+import androidx.compose.material.icons.filled.OpenInNew
 import androidx.compose.material.icons.filled.Palette
 import androidx.compose.material.icons.filled.Security
 import androidx.compose.material.icons.filled.Sync
@@ -51,10 +54,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.ui.components.StorageProgressBar
 import com.example.ui.theme.CyanPrimary
 import com.example.ui.theme.MegaRed
@@ -66,12 +72,15 @@ fun SettingsScreen(
     viewModel: AppPulseViewModel,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val account by viewModel.cloudAccount.collectAsState()
     val settings by viewModel.settings.collectAsState()
     val accentOption by viewModel.selectedAccentOption.collectAsState()
     val isOledMode by viewModel.isOledMode.collectAsState()
     val isPinEnabled by viewModel.isPinProtectionEnabled.collectAsState()
+    val webDashboardUrl by viewModel.webDashboardUrl.collectAsStateWithLifecycle()
     var showChangePinDialog by remember { mutableStateOf(false) }
+    var showEditWebUrlDialog by remember { mutableStateOf(false) }
 
     LazyColumn(
         modifier = modifier
@@ -147,6 +156,112 @@ fun SettingsScreen(
                         fontSize = 11.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            }
+        }
+
+        // Vercel Web Sync Portal Card
+        item {
+            Card(
+                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface),
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .border(1.dp, SecurityGreen.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                    .testTag("vercel_web_portal_card")
+            ) {
+                Column(modifier = Modifier.padding(16.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(40.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(SecurityGreen.copy(alpha = 0.18f)),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Language,
+                                contentDescription = null,
+                                tint = SecurityGreen,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
+                        Spacer(modifier = Modifier.width(12.dp))
+
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = "Vercel Web Sync Portal",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = webDashboardUrl,
+                                fontSize = 11.sp,
+                                fontFamily = FontFamily.Monospace,
+                                color = CyanPrimary,
+                                maxLines = 1
+                            )
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "Ensure this domain is added under Firebase Auth → Authorized domains so web login matches your phone account in real time.",
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Button(
+                            onClick = { viewModel.openWebDashboard(context) },
+                            colors = ButtonDefaults.buttonColors(containerColor = CyanPrimary),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("settings_open_web_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.OpenInNew,
+                                contentDescription = null,
+                                tint = Color(0xFF00202E),
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(
+                                text = "Open Website",
+                                fontSize = 12.sp,
+                                color = Color(0xFF00202E),
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+
+                        OutlinedButton(
+                            onClick = { showEditWebUrlDialog = true },
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("settings_edit_web_url_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Edit,
+                                contentDescription = "Edit Web URL",
+                                tint = CyanPrimary,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Edit URL", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+                        }
+                    }
                 }
             }
         }
@@ -682,6 +797,71 @@ fun SettingsScreen(
             dismissButton = {
                 TextButton(onClick = { showChangePinDialog = false }) {
                     Text("Cancel")
+                }
+            }
+        )
+    }
+
+    if (showEditWebUrlDialog) {
+        var urlInput by remember(webDashboardUrl) { mutableStateOf(webDashboardUrl) }
+
+        AlertDialog(
+            onDismissRequest = { showEditWebUrlDialog = false },
+            title = {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.Language,
+                        contentDescription = null,
+                        tint = CyanPrimary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(text = "Vercel Web Portal URL", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                }
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = "Enter your Vercel web dashboard URL for real-time phone file access.",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    OutlinedTextField(
+                        value = urlInput,
+                        onValueChange = { urlInput = it },
+                        label = { Text("Website URL") },
+                        placeholder = { Text("https://megacloud-sync-sdk.vercel.app/") },
+                        singleLine = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("web_portal_url_input")
+                    )
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        viewModel.updateWebDashboardUrl(urlInput)
+                        showEditWebUrlDialog = false
+                    },
+                    modifier = Modifier.testTag("save_web_url_button")
+                ) {
+                    Text("Save URL")
+                }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(
+                        onClick = {
+                            viewModel.updateWebDashboardUrl("https://megacloud-sync-sdk.vercel.app/")
+                            showEditWebUrlDialog = false
+                        }
+                    ) {
+                        Text("Reset Default")
+                    }
+                    TextButton(onClick = { showEditWebUrlDialog = false }) {
+                        Text("Cancel")
+                    }
                 }
             }
         )

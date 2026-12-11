@@ -120,6 +120,7 @@ fun DeviceFilesScreen(
     val syncedDeviceFiles by viewModel.syncedDeviceFiles.collectAsStateWithLifecycle()
     val isWebSyncing by viewModel.isWebSyncing.collectAsStateWithLifecycle()
     val currentUser by viewModel.currentUser.collectAsStateWithLifecycle()
+    val webDashboardUrl by viewModel.webDashboardUrl.collectAsStateWithLifecycle()
     val syncedByKey = remember(syncedDeviceFiles) { syncedDeviceFiles.associateBy { it.fileKey } }
 
     var folderRoots by remember { mutableStateOf<List<DeviceFolderRoot>>(emptyList()) }
@@ -402,6 +403,13 @@ fun DeviceFilesScreen(
         val isSignedIn = currentUser != null
         val cloudUploadedCount = syncedDeviceFiles.count { it.syncedToStorage }
         val statusColor = if (isSignedIn) SecurityGreen else SecurityAmber
+        val portalHost = remember(webDashboardUrl) {
+            try {
+                Uri.parse(webDashboardUrl).host ?: webDashboardUrl
+            } catch (_: Exception) {
+                webDashboardUrl
+            }
+        }
 
         Card(
             shape = RoundedCornerShape(14.dp),
@@ -411,86 +419,111 @@ fun DeviceFilesScreen(
                 .border(1.dp, statusColor.copy(alpha = 0.45f), RoundedCornerShape(14.dp))
                 .testTag("live_web_sync_card")
         ) {
-            Row(
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(10.dp)
-                        .clip(CircleShape)
-                        .background(statusColor)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = if (isSignedIn) "LIVE WEB SYNC ACTIVE" else "SIGN IN FOR WEB SYNC",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = statusColor
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(10.dp)
+                            .clip(CircleShape)
+                            .background(statusColor)
                     )
-                    Text(
-                        text = if (isSignedIn) {
-                            "${syncedDeviceFiles.size} files live • $cloudUploadedCount in cloud"
-                        } else {
-                            "Sign in to browse phone files from Web in real time"
-                        },
-                        fontSize = 11.sp,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (isSignedIn) "LIVE WEB SYNC ACTIVE" else "SIGN IN FOR WEB SYNC",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = statusColor
+                        )
+                        Text(
+                            text = if (isSignedIn) {
+                                "${syncedDeviceFiles.size} files live • $cloudUploadedCount in cloud • $portalHost"
+                            } else {
+                                "Portal: $portalHost • Sign in to sync live"
+                            },
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1
+                        )
+                    }
+
+                    IconButton(
+                        onClick = { showWebConnectDialog = true },
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag("web_connect_info_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Language,
+                            contentDescription = "Web Connect Info",
+                            tint = CyanPrimary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
                 }
 
-                if (activeRoot != null && isSignedIn) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
                     OutlinedButton(
-                        onClick = {
-                            if (currentFolderPath.isNotBlank()) {
-                                viewModel.syncDeviceFolderToWeb(currentFolderPath, currentItems, silent = false)
-                            }
-                        },
-                        enabled = !isWebSyncing,
+                        onClick = { viewModel.openWebDashboard(context) },
                         shape = RoundedCornerShape(10.dp),
                         modifier = Modifier
+                            .weight(1f)
                             .height(48.dp)
-                            .testTag("sync_folder_web_btn")
+                            .testTag("open_vercel_web_btn")
                     ) {
-                        if (isWebSyncing) {
-                            CircularProgressIndicator(
-                                modifier = Modifier.size(14.dp),
-                                strokeWidth = 2.dp,
-                                color = CyanPrimary
-                            )
-                        } else {
-                            Icon(
-                                imageVector = Icons.Default.Sync,
-                                contentDescription = "Sync Folder to Web",
-                                tint = CyanPrimary,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text("Sync", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                        Icon(
+                            imageVector = Icons.Default.OpenInNew,
+                            contentDescription = "Open Vercel Web Portal",
+                            tint = CyanPrimary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text("Open Web Portal", fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
                     }
-                    Spacer(modifier = Modifier.width(6.dp))
-                }
 
-                OutlinedButton(
-                    onClick = { showWebConnectDialog = true },
-                    shape = RoundedCornerShape(10.dp),
-                    modifier = Modifier
-                        .height(48.dp)
-                        .testTag("web_connect_info_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Language,
-                        contentDescription = "Web Connect Info",
-                        tint = CyanPrimary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("Web Info", fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
+                    if (activeRoot != null && isSignedIn) {
+                        Button(
+                            onClick = {
+                                if (currentFolderPath.isNotBlank()) {
+                                    viewModel.syncDeviceFolderToWeb(currentFolderPath, currentItems, silent = false)
+                                }
+                            },
+                            enabled = !isWebSyncing,
+                            colors = ButtonDefaults.buttonColors(containerColor = SecurityGreen),
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier
+                                .height(48.dp)
+                                .testTag("sync_folder_web_btn")
+                        ) {
+                            if (isWebSyncing) {
+                                CircularProgressIndicator(
+                                    modifier = Modifier.size(14.dp),
+                                    strokeWidth = 2.dp,
+                                    color = Color(0xFF00202E)
+                                )
+                            } else {
+                                Icon(
+                                    imageVector = Icons.Default.Sync,
+                                    contentDescription = "Sync Folder to Web",
+                                    tint = Color(0xFF00202E),
+                                    modifier = Modifier.size(16.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text("Sync Folder", color = Color(0xFF00202E), fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
                 }
             }
         }
@@ -814,7 +847,13 @@ fun DeviceFilesScreen(
         val uidText = currentUser?.uid ?: "<sign-in-required>"
         val emailText = currentUser?.email ?: "Not signed in"
         val collectionPath = "users/$uidText/deviceFiles"
+        val portalHost = try {
+            Uri.parse(webDashboardUrl).host ?: "megacloud-sync-sdk.vercel.app"
+        } catch (_: Exception) {
+            "megacloud-sync-sdk.vercel.app"
+        }
         val copyPayload = buildString {
+            appendLine("Web Portal URL: $webDashboardUrl")
             appendLine("Firebase Project ID: gen-lang-client-0558514707")
             appendLine("Firestore Database ID: $databaseId")
             appendLine("Storage Bucket: gen-lang-client-0558514707.firebasestorage.app")
@@ -840,16 +879,17 @@ fun DeviceFilesScreen(
             text = {
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     Text(
-                        text = "Sign in on your Web Dashboard with the same account ($emailText) to view synced mobile folders in real time via Firestore onSnapshot.",
+                        text = "Sign in on $portalHost with the same account ($emailText) to view synced mobile folders in real time via Firestore onSnapshot.",
                         fontSize = 12.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                     Spacer(modifier = Modifier.height(2.dp))
+                    Text("Portal: $webDashboardUrl", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = CyanPrimary)
                     Text("Project ID: gen-lang-client-0558514707", fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                     Text("Database ID: $databaseId", fontSize = 11.sp, fontFamily = FontFamily.Monospace)
                     Text("Path: $collectionPath", fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = CyanPrimary)
                     Text(
-                        text = "Tip: From Web, set uploadRequested = true on any file document to automatically pull its bytes from this phone into Cloud Storage.",
+                        text = "Tip: Add $portalHost to Firebase Console → Auth → Settings → Authorized domains so Google Sign-In works seamlessly on Vercel.",
                         fontSize = 11.sp,
                         color = SecurityGreen
                     )
@@ -875,8 +915,20 @@ fun DeviceFilesScreen(
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showWebConnectDialog = false }) {
-                    Text("Close")
+                Row {
+                    TextButton(onClick = { showWebConnectDialog = false }) {
+                        Text("Close")
+                    }
+                    Spacer(modifier = Modifier.width(4.dp))
+                    OutlinedButton(
+                        onClick = {
+                            showWebConnectDialog = false
+                            viewModel.openWebDashboard(context)
+                        },
+                        modifier = Modifier.testTag("dialog_open_web_btn")
+                    ) {
+                        Text("Open Web")
+                    }
                 }
             }
         )
