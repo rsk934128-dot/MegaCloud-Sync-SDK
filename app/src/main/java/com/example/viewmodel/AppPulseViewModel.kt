@@ -61,8 +61,9 @@ class AppPulseViewModel(application: Application) : AndroidViewModel(application
 
     // Firebase Auth user session
     val currentUser = MutableStateFlow<com.google.firebase.auth.FirebaseUser?>(
-        com.google.firebase.auth.FirebaseAuth.getInstance().currentUser
+        com.example.auth.AuthManager.safeCurrentUser(application)
     )
+    private var lastNotifiedSignedInUid: String? = currentUser.value?.uid
     val isDemoMode = MutableStateFlow(false)
 
     fun enterDemoMode() {
@@ -487,13 +488,18 @@ class AppPulseViewModel(application: Application) : AndroidViewModel(application
     }
 
     fun onUserSignedIn(user: com.google.firebase.auth.FirebaseUser) {
+        val isNewSignIn = lastNotifiedSignedInUid != user.uid
+        lastNotifiedSignedInUid = user.uid
         currentUser.value = user
         repository.onUserSignedIn(user)
-        showSnackbar("Signed in as ${user.email}. Firebase Firestore sync active!")
+        if (isNewSignIn) {
+            showSnackbar("Signed in as ${user.email}. Firebase Firestore sync active!")
+        }
     }
 
     fun signOut() {
-        val credentialManager = androidx.credentials.CredentialManager.create(getApplication())
+        lastNotifiedSignedInUid = null
+        val credentialManager = com.example.auth.AuthManager.safeCreateCredentialManager(getApplication())
         repository.stopObservingFirestore()
         com.example.auth.AuthManager.signOut(
             credentialManager = credentialManager,

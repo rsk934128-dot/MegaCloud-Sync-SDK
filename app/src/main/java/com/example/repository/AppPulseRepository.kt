@@ -22,22 +22,34 @@ import com.example.model.MegaSdkInitState
 import com.example.model.ThreatAuditReport
 import com.example.model.ThreatLevel
 import com.example.model.TransferItem
-import com.google.firebase.auth.FirebaseAuth
+import com.example.auth.AuthManager
 import com.google.firebase.auth.FirebaseUser
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
 import java.io.File
 
 class AppPulseRepository(
     private val context: Context,
-    private val scope: CoroutineScope
+    parentScope: CoroutineScope
 ) {
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        if (throwable !is CancellationException) {
+            android.util.Log.e("AppPulseRepository", "Handled background coroutine error safely", throwable)
+        }
+    }
+    private val scope = CoroutineScope(
+        parentScope.coroutineContext + SupervisorJob(parentScope.coroutineContext[Job]) + exceptionHandler
+    )
+
     val megaCloudManager = MegaCloudManager(context)
     val apkSecurityScanner = ApkSecurityScanner(context)
     val transferQueueManager = TransferQueueManager(megaCloudManager, scope)
@@ -79,51 +91,67 @@ class AppPulseRepository(
     private var firestoreObservationJob: Job? = null
     private var deviceFilesObservationJob: Job? = null
     private var hasObservedSavedPrefs = false
+    private var activeSignedInUid: String? = null
 
     init {
         // Hydrate persisted MEGA credentials and sync preferences
         scope.launch {
-            megaPreferencesStore.configFlow.collect { stored ->
-                if (!hasObservedSavedPrefs) {
-                    hasObservedSavedPrefs = true
-                    if (stored.hasSavedConfig) {
-                        _cloudAccount.value = stored.account
-                        _settings.value = stored.settings
-                        val host = try {
-                            android.net.Uri.parse(stored.settings.liveEndpointUrl).host ?: "g.api.mega.co.nz"
-                        } catch (_: Exception) {
-                            "g.api.mega.co.nz"
+            megaPreferencesStore.configFlow
+                .catch { err ->
+                    if (err is CancellationException) throw err
+                    android.util.Log.w("AppPulseRepository", "Skipping unreadable saved MEGA prefs", err)
+                }
+                .collect { stored ->
+                    if (!hasObservedSavedPrefs) {
+                        hasObservedSavedPrefs = true
+                        if (stored.hasSavedConfig) {
+                            _cloudAccount.value = stored.account
+                            _settings.value = stored.settings
+                            val host = try {
+                                android.net.Uri.parse(stored.settings.liveEndpointUrl).host ?: "g.api.mega.co.nz"
+                            } catch (_: Exception) {
+                                "g.api.mega.co.nz"
+                            }
+                            _megaSdkInitState.value = MegaSdkInitState.Initialized(
+                                sessionId = "mega_saved_${stored.account.sessionToken.take(4)}",
+                                provider = stored.account.provider,
+                                endpointHost = host,
+                                encrypted = stored.settings.clientSideAesEncryption,
+                                latencyMs = 0L,
+                                initializedAtMs = stored.account.lastSyncTime,
+                                reachable = stored.account.isConnected
+                            )
                         }
-                        _megaSdkInitState.value = MegaSdkInitState.Initialized(
-                            sessionId = "mega_saved_${stored.account.sessionToken.take(4)}",
-                            provider = stored.account.provider,
-                            endpointHost = host,
-                            encrypted = stored.settings.clientSideAesEncryption,
-                            latencyMs = 0L,
-                            initializedAtMs = stored.account.lastSyncTime,
-                            reachable = stored.account.isConnected
-                        )
                     }
                 }
-            }
         }
 
         // Initial load
         refreshApps()
         loadCloudFiles("/")
 
-        FirebaseAuth.getInstance().currentUser?.let { user ->
+        AuthManager.safeCurrentUser(context)?.let { user ->
             onUserSignedIn(user)
         }
     }
 
     fun onUserSignedIn(user: FirebaseUser) {
+        if (activeSignedInUid == user.uid && firestoreObservationJob?.isActive == true) {
+            return
+        }
+        activeSignedInUid = user.uid
         _cloudAccount.value = _cloudAccount.value.copy(
             email = user.email ?: _cloudAccount.value.email,
             provider = "Google Cloud & MEGA Sync"
         )
         scope.launch {
-            firebaseRepository.syncUserProfile(user)
+            try {
+                firebaseRepository.syncUserProfile(user)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (t: Throwable) {
+                android.util.Log.e("AppPulseRepository", "syncUserProfile failed safely", t)
+            }
             startObservingFirestore()
         }
     }
@@ -131,68 +159,79 @@ class AppPulseRepository(
     private fun startObservingFirestore() {
         firestoreObservationJob?.cancel()
         firestoreObservationJob = scope.launch {
-            firebaseRepository.observeAuditReports().collect { firestoreReports ->
-                if (firestoreReports.isNotEmpty()) {
-                    val converted = firestoreReports.map { fs ->
-                        ThreatAuditReport(
-                            reportId = fs.reportId,
-                            scanDateEpochMs = fs.scanDateEpochMs,
-                            totalAppsScanned = fs.totalAppsScanned,
-                            safeCount = fs.safeCount,
-                            lowRiskCount = fs.lowRiskCount,
-                            mediumRiskCount = fs.mediumRiskCount,
-                            criticalRiskCount = fs.criticalRiskCount,
-                            overallThreatScore = fs.overallThreatScore,
-                            keyFindings = fs.keyFindings,
-                            isSyncedToCloud = true,
-                            cloudSyncUrl = fs.cloudSyncUrl
-                        )
-                    }
-                    _auditReports.value = converted
+            firebaseRepository.observeAuditReports()
+                .catch { err ->
+                    if (err is CancellationException) throw err
+                    android.util.Log.e("AppPulseRepository", "auditReports observation stopped safely", err)
                 }
-            }
+                .collect { firestoreReports ->
+                    if (firestoreReports.isNotEmpty()) {
+                        val converted = firestoreReports.map { fs ->
+                            ThreatAuditReport(
+                                reportId = fs.reportId,
+                                scanDateEpochMs = fs.scanDateEpochMs,
+                                totalAppsScanned = fs.totalAppsScanned,
+                                safeCount = fs.safeCount,
+                                lowRiskCount = fs.lowRiskCount,
+                                mediumRiskCount = fs.mediumRiskCount,
+                                criticalRiskCount = fs.criticalRiskCount,
+                                overallThreatScore = fs.overallThreatScore,
+                                keyFindings = fs.keyFindings,
+                                isSyncedToCloud = true,
+                                cloudSyncUrl = fs.cloudSyncUrl
+                            )
+                        }
+                        _auditReports.value = converted
+                    }
+                }
         }
 
         deviceFilesObservationJob?.cancel()
         deviceFilesObservationJob = scope.launch {
-            firebaseRepository.observeDeviceFiles().collect { deviceFiles ->
-                _syncedDeviceFiles.value = deviceFiles
+            firebaseRepository.observeDeviceFiles()
+                .catch { err ->
+                    if (err is CancellationException) throw err
+                    android.util.Log.e("AppPulseRepository", "deviceFiles observation stopped safely", err)
+                }
+                .collect { deviceFiles ->
+                    _syncedDeviceFiles.value = deviceFiles
 
-                // Real-time fulfillment: if a web dashboard sets uploadRequested = true,
-                // automatically upload the file from the phone and update downloadUrl in Firestore.
-                deviceFiles
-                    .filter { it.uploadRequested && !it.folder && it.localUriOrPath.isNotBlank() }
-                    .forEach { requestedFile ->
-                        if (inFlightWebUploads.add(requestedFile.fileKey)) {
-                            scope.launch {
-                                try {
-                                    val bytes = deviceFileManager.readBytesFromUriOrPath(requestedFile.localUriOrPath)
-                                    if (bytes != null) {
-                                        val uploadResult = firebaseStorageManager.uploadToRemoteStorage(
-                                            fileName = requestedFile.fileName,
-                                            content = bytes,
-                                            contentType = requestedFile.mimeType,
-                                            destinationFolder = "device_sync/${requestedFile.folderName}"
-                                        )
-                                        uploadResult.onSuccess { uploaded ->
-                                            firebaseRepository.markDeviceFileUploaded(
-                                                fileKey = requestedFile.fileKey,
-                                                downloadUrl = uploaded.downloadUrl ?: "",
-                                                storagePath = uploaded.path
+                    // Real-time fulfillment: if a web dashboard sets uploadRequested = true,
+                    // automatically upload the file from the phone and update downloadUrl in Firestore.
+                    deviceFiles
+                        .filter { it.uploadRequested && !it.folder && it.localUriOrPath.isNotBlank() }
+                        .forEach { requestedFile ->
+                            if (inFlightWebUploads.add(requestedFile.fileKey)) {
+                                scope.launch {
+                                    try {
+                                        val bytes = deviceFileManager.readBytesFromUriOrPath(requestedFile.localUriOrPath)
+                                        if (bytes != null) {
+                                            val uploadResult = firebaseStorageManager.uploadToRemoteStorage(
+                                                fileName = requestedFile.fileName,
+                                                content = bytes,
+                                                contentType = requestedFile.mimeType,
+                                                destinationFolder = "device_sync/${requestedFile.folderName}"
                                             )
+                                            uploadResult.onSuccess { uploaded ->
+                                                firebaseRepository.markDeviceFileUploaded(
+                                                    fileKey = requestedFile.fileKey,
+                                                    downloadUrl = uploaded.downloadUrl ?: "",
+                                                    storagePath = uploaded.path
+                                                )
+                                            }
                                         }
+                                    } finally {
+                                        inFlightWebUploads.remove(requestedFile.fileKey)
                                     }
-                                } finally {
-                                    inFlightWebUploads.remove(requestedFile.fileKey)
                                 }
                             }
                         }
-                    }
-            }
+                }
         }
     }
 
     fun stopObservingFirestore() {
+        activeSignedInUid = null
         firestoreObservationJob?.cancel()
         deviceFilesObservationJob?.cancel()
         _syncedDeviceFiles.value = emptyList()
@@ -202,7 +241,7 @@ class AppPulseRepository(
         folderName: String,
         items: List<DeviceFileItem>
     ): Result<Int> {
-        val uid = FirebaseAuth.getInstance().currentUser?.uid
+        val uid = AuthManager.safeCurrentUser(context)?.uid
             ?: return Result.failure(IllegalStateException("Sign in to enable real-time Web Sync."))
         val deviceModel = "${Build.MANUFACTURER} ${Build.MODEL}".trim()
         val mapped = items.map { item ->
@@ -241,7 +280,7 @@ class AppPulseRepository(
         )
         return uploadResult.fold(
             onSuccess = { uploaded ->
-                val uid = FirebaseAuth.getInstance().currentUser?.uid
+                val uid = AuthManager.safeCurrentUser(context)?.uid
                 if (uid != null) {
                     val fileKey = deviceFileManager.buildStableFileKey(folderName, item.id)
                     val uriOrPath = item.uri?.toString() ?: item.localFile?.absolutePath ?: ""
@@ -360,7 +399,7 @@ class AppPulseRepository(
                     loadCloudFiles(_currentCloudPath.value)
 
                     // Also mirror to Firebase Firestore if authenticated
-                    if (FirebaseAuth.getInstance().currentUser != null) {
+                    if (AuthManager.safeCurrentUser(context) != null) {
                         scope.launch {
                             try {
                                 firebaseRepository.saveBackedUpApk(app, uploadedItem.publicShareUrl ?: "")
@@ -393,7 +432,7 @@ class AppPulseRepository(
                     loadCloudFiles(_currentCloudPath.value)
 
                     // Also mirror to Firebase Firestore if authenticated
-                    if (FirebaseAuth.getInstance().currentUser != null) {
+                    if (AuthManager.safeCurrentUser(context) != null) {
                         scope.launch {
                             try {
                                 firebaseRepository.saveAuditReport(report.copy(isSyncedToCloud = true, cloudSyncUrl = uploadedItem.publicShareUrl))

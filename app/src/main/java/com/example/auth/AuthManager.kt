@@ -42,7 +42,35 @@ fun Context.findActivity(): Activity? {
 
 object AuthManager {
 
-    private val auth: FirebaseAuth get() = FirebaseAuth.getInstance()
+    fun safeFirebaseAuth(context: Context? = null): FirebaseAuth? {
+        return try {
+            if (context != null && com.google.firebase.FirebaseApp.getApps(context.applicationContext).isEmpty()) {
+                com.google.firebase.FirebaseApp.initializeApp(context.applicationContext)
+            }
+            FirebaseAuth.getInstance()
+        } catch (t: Throwable) {
+            Log.e("Auth", "FirebaseAuth unavailable: ${t.message}", t)
+            null
+        }
+    }
+
+    fun safeCurrentUser(context: Context? = null): FirebaseUser? {
+        return try {
+            safeFirebaseAuth(context)?.currentUser
+        } catch (t: Throwable) {
+            Log.e("Auth", "Failed to read FirebaseAuth currentUser", t)
+            null
+        }
+    }
+
+    fun safeCreateCredentialManager(context: Context): CredentialManager? {
+        return try {
+            CredentialManager.create(context)
+        } catch (t: Throwable) {
+            Log.w("Auth", "CredentialManager unavailable on this device: ${t.message}", t)
+            null
+        }
+    }
 
     fun getWebClientId(context: Context): String {
         val resId = context.resources.getIdentifier("default_web_client_id", "string", context.packageName)
@@ -55,15 +83,31 @@ object AuthManager {
 
     fun attemptAutoSignIn(
         context: Context,
-        credentialManager: CredentialManager,
+        credentialManager: CredentialManager?,
         onAuthSuccess: () -> Unit,
         onUnauthenticated: () -> Unit,
         scope: CoroutineScope
     ) {
-        if (auth.currentUser != null) {
+        val firebaseAuth = safeFirebaseAuth(context)
+        if (firebaseAuth == null) {
+            onUnauthenticated()
+            return
+        }
+        if (firebaseAuth.currentUser != null) {
             onAuthSuccess()
             return
         }
+        if (credentialManager == null) {
+            onUnauthenticated()
+            return
+        }
+
+        val activity = context.findActivity()
+        if (activity == null) {
+            onUnauthenticated()
+            return
+        }
+
         val clientId = getWebClientId(context)
 
         val googleIdOption = GetGoogleIdOption.Builder()
@@ -76,17 +120,18 @@ object AuthManager {
 
         scope.launch {
             try {
-                val result = credentialManager.getCredential(context, request)
+                val result = credentialManager.getCredential(activity, request)
                 val credential = result.credential
                 if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                     val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
-                    auth.signInWithCredential(authCredential).await()
+                    firebaseAuth.signInWithCredential(authCredential).await()
                     onAuthSuccess()
                 } else {
                     onUnauthenticated()
                 }
-            } catch (e: Exception) {
+            } catch (t: Throwable) {
+                Log.d("Auth", "Auto sign-in skipped: ${t.message}")
                 onUnauthenticated()
             }
         }
@@ -94,12 +139,22 @@ object AuthManager {
 
     fun onGoogleSignInClicked(
         context: Context,
-        credentialManager: CredentialManager,
+        credentialManager: CredentialManager?,
         onAuthSuccess: () -> Unit,
         onAuthError: (String) -> Unit,
         scope: CoroutineScope,
         onAuthCancelled: () -> Unit = {}
     ) {
+        val firebaseAuth = safeFirebaseAuth(context)
+        if (firebaseAuth == null) {
+            onAuthError("Firebase Authentication could not initialize. Use Demo Operator mode below.")
+            return
+        }
+        if (credentialManager == null) {
+            onAuthError("Google Credential Manager is not supported on this device. Please use Email/Password or Demo Operator mode.")
+            return
+        }
+
         val clientId = getWebClientId(context)
 
         val signInOption = GetSignInWithGoogleOption.Builder(serverClientId = clientId).build()
@@ -116,7 +171,7 @@ object AuthManager {
                 if (credential is CustomCredential && credential.type == TYPE_GOOGLE_ID_TOKEN_CREDENTIAL) {
                     val googleIdToken = GoogleIdTokenCredential.createFrom(credential.data).idToken
                     val authCredential = GoogleAuthProvider.getCredential(googleIdToken, null)
-                    auth.signInWithCredential(authCredential).await()
+                    firebaseAuth.signInWithCredential(authCredential).await()
                     onAuthSuccess()
                 } else {
                     onAuthError("Unexpected credential format received from Google Identity.")
@@ -135,22 +190,24 @@ object AuthManager {
                     else -> e.localizedMessage ?: "Google Sign-In failed"
                 }
                 onAuthError(detailedMsg)
-            } catch (e: Exception) {
-                Log.e("Auth", "Sign-In exception", e)
-                onAuthError(e.localizedMessage ?: "Sign-in encountered an unexpected error.")
+            } catch (t: Throwable) {
+                Log.e("Auth", "Sign-In exception", t)
+                onAuthError(t.localizedMessage ?: "Sign-in encountered an unexpected error.")
             }
         }
     }
 
     suspend fun signInWithEmail(email: String, pass: String): Result<FirebaseUser> = withContext(Dispatchers.IO) {
+        val firebaseAuth = safeFirebaseAuth()
+            ?: return@withContext Result.failure(IllegalStateException("Firebase Authentication is unavailable."))
         try {
-            val result = auth.signInWithEmailAndPassword(email, pass).await()
+            val result = firebaseAuth.signInWithEmailAndPassword(email, pass).await()
             val user = result.user ?: throw IllegalStateException("User object returned null")
             Result.success(user)
         } catch (e: Exception) {
             // If user does not exist yet, attempt auto-registration
             try {
-                val regResult = auth.createUserWithEmailAndPassword(email, pass).await()
+                val regResult = firebaseAuth.createUserWithEmailAndPassword(email, pass).await()
                 val newUser = regResult.user ?: throw e
                 Result.success(newUser)
             } catch (regEx: Exception) {
@@ -160,16 +217,20 @@ object AuthManager {
     }
 
     fun signOut(
-        credentialManager: CredentialManager,
+        credentialManager: CredentialManager?,
         onSignOutComplete: () -> Unit,
         scope: CoroutineScope
     ) {
-        auth.signOut()
+        try {
+            safeFirebaseAuth()?.signOut()
+        } catch (t: Throwable) {
+            Log.e("Auth", "Firebase signOut error", t)
+        }
         scope.launch {
             try {
-                credentialManager.clearCredentialState(ClearCredentialStateRequest())
-            } catch (e: Exception) {
-                Log.e("Auth", "Failed to clear credential state", e)
+                credentialManager?.clearCredentialState(ClearCredentialStateRequest())
+            } catch (t: Throwable) {
+                Log.e("Auth", "Failed to clear credential state", t)
             } finally {
                 onSignOutComplete()
             }

@@ -110,21 +110,26 @@ class MainActivity : ComponentActivity() {
                 val coroutineScope = androidx.compose.runtime.rememberCoroutineScope()
 
                 androidx.compose.runtime.DisposableEffect(Unit) {
+                    val firebaseAuth = com.example.auth.AuthManager.safeFirebaseAuth(context)
                     val authListener = com.google.firebase.auth.FirebaseAuth.AuthStateListener { auth ->
-                        viewModel.currentUser.value = auth.currentUser
-                        auth.currentUser?.let { user ->
+                        val user = auth.currentUser
+                        viewModel.currentUser.value = user
+                        if (user != null) {
                             viewModel.onUserSignedIn(user)
                         }
                     }
-                    val firebaseAuth = com.google.firebase.auth.FirebaseAuth.getInstance()
-                    firebaseAuth.addAuthStateListener(authListener)
+                    try {
+                        firebaseAuth?.addAuthStateListener(authListener)
+                    } catch (t: Throwable) {
+                        android.util.Log.e("MainActivity", "Failed to attach AuthStateListener", t)
+                    }
 
-                    val credentialManager = androidx.credentials.CredentialManager.create(context)
+                    val credentialManager = com.example.auth.AuthManager.safeCreateCredentialManager(context)
                     com.example.auth.AuthManager.attemptAutoSignIn(
                         context = context,
                         credentialManager = credentialManager,
                         onAuthSuccess = {
-                            firebaseAuth.currentUser?.let { user ->
+                            com.example.auth.AuthManager.safeCurrentUser(context)?.let { user ->
                                 viewModel.onUserSignedIn(user)
                             }
                         },
@@ -133,14 +138,17 @@ class MainActivity : ComponentActivity() {
                     )
 
                     onDispose {
-                        firebaseAuth.removeAuthStateListener(authListener)
+                        try {
+                            firebaseAuth?.removeAuthStateListener(authListener)
+                        } catch (_: Throwable) {
+                        }
                     }
                 }
 
                 if (currentUser == null && !isDemoMode) {
                     com.example.ui.screens.AuthScreen(
                         onAuthSuccess = {
-                            com.google.firebase.auth.FirebaseAuth.getInstance().currentUser?.let { user ->
+                            com.example.auth.AuthManager.safeCurrentUser(context)?.let { user ->
                                 viewModel.onUserSignedIn(user)
                             }
                         },

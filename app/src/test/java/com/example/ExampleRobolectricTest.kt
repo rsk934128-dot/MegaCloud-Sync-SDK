@@ -14,7 +14,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 @RunWith(RobolectricTestRunner::class)
-@Config(sdk = [34])
+@Config(sdk = [36])
 class ExampleRobolectricTest {
 
     @Test
@@ -22,6 +22,14 @@ class ExampleRobolectricTest {
         val context = ApplicationProvider.getApplicationContext<Context>()
         val appName = context.getString(R.string.app_name)
         assertEquals("AppPulse", appName)
+    }
+
+    @Test
+    fun `verify MainActivity launches safely without crashing`() {
+        val controller = org.robolectric.Robolectric.buildActivity(MainActivity::class.java).setup()
+        val activity = controller.get()
+        assertNotNull("MainActivity should launch cleanly", activity)
+        controller.pause().stop().destroy()
     }
 
     @Test
@@ -68,6 +76,9 @@ class ExampleRobolectricTest {
     @Test
     fun `verify AuthManager object exists and handles credential manager setup`() {
         assertNotNull(com.example.auth.AuthManager)
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        // Safe lookup must not throw even in test JVM environment
+        com.example.auth.AuthManager.safeCurrentUser(context)
     }
 }
 

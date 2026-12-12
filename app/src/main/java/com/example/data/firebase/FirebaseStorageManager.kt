@@ -2,7 +2,9 @@ package com.example.data.firebase
 
 import android.content.Context
 import android.util.Log
+import com.example.auth.AuthManager
 import com.example.data.model.FirebaseStorageItem
+import com.google.firebase.FirebaseApp
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.storage.FirebaseStorage
 import com.google.firebase.storage.StorageException
@@ -20,19 +22,28 @@ import java.util.Locale
 
 class FirebaseStorageManager(private val context: Context) {
 
-    private val auth: FirebaseAuth get() = FirebaseAuth.getInstance()
-    private val storage: FirebaseStorage
-        get() = FirebaseStorage.getInstance().apply {
-            // Low retry timeouts to avoid prolonged exponential backoff loops if network or bucket issues occur
-            maxOperationRetryTimeMillis = 3000L
-            maxDownloadRetryTimeMillis = 3000L
-            maxUploadRetryTimeMillis = 3000L
+    private val auth: FirebaseAuth? get() = AuthManager.safeFirebaseAuth(context)
+    private val storage: FirebaseStorage?
+        get() = try {
+            val appContext = context.applicationContext ?: context
+            if (FirebaseApp.getApps(appContext).isEmpty()) {
+                FirebaseApp.initializeApp(appContext)
+            }
+            FirebaseStorage.getInstance().apply {
+                // Low retry timeouts to avoid prolonged exponential backoff loops if network or bucket issues occur
+                maxOperationRetryTimeMillis = 3000L
+                maxDownloadRetryTimeMillis = 3000L
+                maxUploadRetryTimeMillis = 3000L
+            }
+        } catch (t: Throwable) {
+            Log.w("FirebaseStorage", "FirebaseStorage unavailable: ${t.message}")
+            null
         }
 
     val bucketName: String
         get() = try {
-            storage.app.options.storageBucket ?: "gen-lang-client-0558514707.firebasestorage.app"
-        } catch (e: Exception) {
+            storage?.app?.options?.storageBucket ?: "gen-lang-client-0558514707.firebasestorage.app"
+        } catch (t: Throwable) {
             "gen-lang-client-0558514707.firebasestorage.app"
         }
 
@@ -81,7 +92,7 @@ class FirebaseStorageManager(private val context: Context) {
 
     suspend fun listRemoteInventory(folderPath: String = ""): Result<List<FirebaseStorageItem>> = withContext(Dispatchers.IO) {
         try {
-            val uid = auth.currentUser?.uid
+            val uid = auth?.currentUser?.uid
             val basePrefix = if (folderPath.isBlank()) {
                 if (uid != null) "users/$uid" else "public"
             } else {
@@ -133,58 +144,59 @@ class FirebaseStorageManager(private val context: Context) {
             // 2. If the remote bucket is verified available, query remote Firebase Storage
             if (isRemoteStorageActive()) {
                 try {
-                    val targetRef: StorageReference = storage.reference.child(basePrefix)
-                    val listResult = targetRef.listAll().await()
-
-                    // Subfolders / Prefixes
-                    for (prefix in listResult.prefixes) {
-                        if (itemsList.none { it.name == prefix.name && it.isFolder }) {
-                            itemsList.add(
-                                FirebaseStorageItem(
-                                    name = prefix.name,
-                                    path = prefix.path,
-                                    sizeBytes = 0L,
-                                    updatedEpochMs = System.currentTimeMillis(),
-                                    isFolder = true,
-                                    bucketName = bucketName,
-                                    isLocalVault = false
+                    val targetRef: StorageReference? = storage?.reference?.child(basePrefix)
+                    val listResult = targetRef?.listAll()?.await()
+                    if (listResult != null) {
+                        // Subfolders / Prefixes
+                        for (prefix in listResult.prefixes) {
+                            if (itemsList.none { it.name == prefix.name && it.isFolder }) {
+                                itemsList.add(
+                                    FirebaseStorageItem(
+                                        name = prefix.name,
+                                        path = prefix.path,
+                                        sizeBytes = 0L,
+                                        updatedEpochMs = System.currentTimeMillis(),
+                                        isFolder = true,
+                                        bucketName = bucketName,
+                                        isLocalVault = false
+                                    )
                                 )
+                            }
+                        }
+
+                        // Files
+                        for (itemRef in listResult.items) {
+                            val metadata: StorageMetadata? = try {
+                                itemRef.metadata.await()
+                            } catch (e: Exception) {
+                                null
+                            }
+
+                            val downloadUrl: String? = try {
+                                itemRef.downloadUrl.await().toString()
+                            } catch (e: Exception) {
+                                null
+                            }
+
+                            val existingIndex = itemsList.indexOfFirst { it.name == itemRef.name && !it.isFolder }
+                            val remoteItem = FirebaseStorageItem(
+                                name = itemRef.name,
+                                path = itemRef.path,
+                                sizeBytes = metadata?.sizeBytes ?: 0L,
+                                updatedEpochMs = metadata?.updatedTimeMillis ?: System.currentTimeMillis(),
+                                contentType = metadata?.contentType ?: detectMimeType(itemRef.name),
+                                downloadUrl = downloadUrl,
+                                isFolder = false,
+                                bucketName = bucketName,
+                                isLocalVault = false
                             )
-                        }
-                    }
 
-                    // Files
-                    for (itemRef in listResult.items) {
-                        val metadata: StorageMetadata? = try {
-                            itemRef.metadata.await()
-                        } catch (e: Exception) {
-                            null
-                        }
-
-                        val downloadUrl: String? = try {
-                            itemRef.downloadUrl.await().toString()
-                        } catch (e: Exception) {
-                            null
-                        }
-
-                        val existingIndex = itemsList.indexOfFirst { it.name == itemRef.name && !it.isFolder }
-                        val remoteItem = FirebaseStorageItem(
-                            name = itemRef.name,
-                            path = itemRef.path,
-                            sizeBytes = metadata?.sizeBytes ?: 0L,
-                            updatedEpochMs = metadata?.updatedTimeMillis ?: System.currentTimeMillis(),
-                            contentType = metadata?.contentType ?: detectMimeType(itemRef.name),
-                            downloadUrl = downloadUrl,
-                            isFolder = false,
-                            bucketName = bucketName,
-                            isLocalVault = false
-                        )
-
-                        if (existingIndex >= 0) {
-                            val existing = itemsList[existingIndex]
-                            itemsList[existingIndex] = remoteItem.copy(localFilePath = existing.localFilePath)
-                        } else {
-                            itemsList.add(remoteItem)
+                            if (existingIndex >= 0) {
+                                val existing = itemsList[existingIndex]
+                                itemsList[existingIndex] = remoteItem.copy(localFilePath = existing.localFilePath)
+                            } else {
+                                itemsList.add(remoteItem)
+                            }
                         }
                     }
                 } catch (se: StorageException) {
@@ -225,7 +237,7 @@ class FirebaseStorageManager(private val context: Context) {
         destinationFolder: String = ""
     ): Result<FirebaseStorageItem> = withContext(Dispatchers.IO) {
         try {
-            val uid = auth.currentUser?.uid
+            val uid = auth?.currentUser?.uid
             val basePath = if (destinationFolder.isNotBlank()) {
                 destinationFolder.trim('/')
             } else if (uid != null) {
@@ -244,7 +256,7 @@ class FirebaseStorageManager(private val context: Context) {
 
             if (isRemoteStorageActive()) {
                 try {
-                    val fileRef = storage.reference.child("$basePath/$fileName")
+                    val fileRef = storage?.reference?.child("$basePath/$fileName") ?: throw IllegalStateException("Storage unavailable")
                     val metadata = StorageMetadata.Builder()
                         .setContentType(contentType)
                         .setCustomMetadata("uploadedBy", uid ?: "anonymous")
@@ -302,8 +314,8 @@ class FirebaseStorageManager(private val context: Context) {
             // 2. If remote bucket is available, delete from remote storage
             if (isRemoteStorageActive()) {
                 try {
-                    val fileRef = storage.reference.child(normalizedPath)
-                    fileRef.delete().await()
+                    val fileRef = storage?.reference?.child(normalizedPath)
+                    fileRef?.delete()?.await()
                 } catch (se: StorageException) {
                     if (se.errorCode == StorageException.ERROR_OBJECT_NOT_FOUND ||
                         se.errorCode == StorageException.ERROR_BUCKET_NOT_FOUND ||
